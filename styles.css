@@ -379,6 +379,8 @@ html[data-theme="light"] #themeToggle .icon-moon { display: none; }
   display: flex; align-items: center; justify-content: center;
   padding: 20px;
 }
+/* hidden 属性必须真正隐藏弹层，否则会拦截全页点击 */
+.modal-backdrop[hidden] { display: none; }
 .modal {
   width: 100%; max-width: 460px;
   background: var(--bg-elev); border: 1px solid var(--border);
