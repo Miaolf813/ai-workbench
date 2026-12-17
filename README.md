@@ -15,13 +15,13 @@
 - 用户数据存 `data/users.json`，凭据文件与数据目录均不入 git。
 
 **访问地址**：
-- 本机：`http://localhost:5173/`
-- 内网：`http://192.168.123.200:5173/`（已实测可达）
-- 公网：`http://223.99.19.23:5173/`（该地址为 NAT 出口 IP，需在路由器/网关做端口映射或防火墙放行 TCP 5173 后才可从外网访问；当前实测外网直连不通，属网络层配置，非应用问题）
+- 本机：`http://localhost:8002/`
+- 内网：`http://192.168.123.200:8002/`（已实测可达）
+- 公网：`http://223.99.19.23:8002/`（该地址为 NAT 出口 IP，需在路由器/网关做端口映射或防火墙放行 TCP 8002 后才可从外网访问；当前实测外网直连不通，属网络层配置，非应用问题）
 
 **公网部署要点**（在具有固定公网 IP 的服务器上）：
-1. 确保固定 IP 直接绑定在服务器网卡（非 NAT 出口），或用路由器端口映射把公网 5173 转到本机 `192.168.123.200:5173`。
-2. 防火墙/安全组放行 TCP 5173（云主机在安全组，本机在 Windows 防火墙入站规则）。
+1. 确保固定 IP 直接绑定在服务器网卡（非 NAT 出口），或用路由器端口映射把公网 8002 转到本机 `192.168.123.200:8002`。
+2. 防火墙/安全组放行 TCP 8002（云主机在安全组，本机在 Windows 防火墙入站规则）。
 3. 生产环境强烈建议前置 Nginx + HTTPS（Let's Encrypt），避免密码与 API Key 明文经 HTTP 传输。
 4. 用进程守护保持服务常驻（如 `nssm` on Windows / `systemd` on Linux）：
    - Windows: `nssm install ai-workbench "node" "D:\path\ai-workbench\server.js"`
@@ -55,7 +55,7 @@
 
 ```bash
 npm start
-# 打开 http://localhost:5173/collab.html
+# 打开 http://localhost:8002/collab.html
 ```
 
 > 协同功能依赖本地网关做模型调用编排，因此需 `npm start` 启动，不能用 `file://` 直接打开。工具聚合页（`index.html`）仍可纯静态部署到 GitHub Pages。
@@ -91,14 +91,14 @@ npm start
 
 ```bash
 npm start
-# 打开 http://localhost:5173
+# 打开 http://localhost:8002
 ```
 
 **方式二：Python**
 
 ```bash
-python -m http.server 5173
-# 打开 http://localhost:5173
+python -m http.server 8002
+# 打开 http://localhost:8002
 ```
 
 > 直接双击 `index.html` 也可打开，但部分浏览器对 `file://` 下的脚本有限制，建议使用本地服务器。

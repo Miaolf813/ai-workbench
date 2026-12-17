@@ -7,7 +7,7 @@ const path = require("path");
 const auth = require("./auth");
 
 const ROOT = __dirname;
-const PORT = process.env.PORT || 5173;
+const PORT = process.env.PORT || 8002;
 const HOST = "0.0.0.0"; // 绑定所有网卡，支持局域网/公网远程访问
 
 const MIME = {
