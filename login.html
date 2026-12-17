@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>登录 · AI 工作台</title>
+  <style>
+    :root{--bg:#0d1117;--card:#121821;--card2:#171f2b;--border:#232c3a;--text:#e6edf3;--text2:#9aa7b8;--text3:#6b7789;--accent:#5b8cff;--accent2:#a06bff;--green:#22c55e;--red:#ff6b6b;--font:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",Roboto,sans-serif}
+    html[data-theme="light"]{--bg:#f4f6fb;--card:#fff;--card2:#f8faff;--border:#e1e7f0;--text:#1d2635;--text2:#5b6678;--text3:#8b95a5;--accent:#3b6ef6;--accent2:#8a4fe0}
+    *{box-sizing:border-box;margin:0;padding:0}body{font-family:var(--font);background:var(--bg);color:var(--text);min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;-webkit-font-smoothing:antialiased}
+    svg{width:18px;height:18px;flex:none}.wrap{width:100%;max-width:420px}.brand{display:flex;align-items:center;gap:12px;justify-content:center;margin-bottom:26px}
+    .brand-mark{width:42px;height:42px;border-radius:11px;display:grid;place-items:center;color:#fff;background:linear-gradient(135deg,var(--accent),var(--accent2))}.brand-mark svg{width:24px;height:24px}
+    .brand-text{display:flex;flex-direction:column;line-height:1.25}.brand-text strong{font-size:18px;font-weight:700}.brand-text small{font-size:11px;color:var(--text3);letter-spacing:1px;margin-top:2px}
+    .card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:30px;box-shadow:0 12px 40px rgba(0,0,0,.3)}
+    .tabs{display:flex;gap:4px;background:var(--card2);border:1px solid var(--border);border-radius:10px;padding:4px;margin-bottom:24px}
+    .tab{flex:1;height:36px;border-radius:7px;font-size:13px;font-weight:600;color:var(--text2)}.tab.active{background:var(--accent);color:#fff}
+    h1{font-size:16px;font-weight:700;margin-bottom:6px}.sub{font-size:12px;color:var(--text3);margin-bottom:22px}
+    label{display:flex;flex-direction:column;gap:7px;margin-bottom:15px;font-size:12px;font-weight:600;color:var(--text2)}
+    .inp{height:44px;padding:0 13px;background:var(--card2);border:1px solid var(--border);border-radius:9px;outline:none;font-size:13px;color:var(--text);font-weight:400}
+    .inp:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(91,140,255,.14)}.inp::placeholder{color:var(--text3)}
+    .btn{width:100%;height:44px;margin-top:8px;border-radius:10px;color:#fff;font-size:14px;font-weight:700;background:linear-gradient(135deg,var(--accent),var(--accent2));display:flex;align-items:center;justify-content:center;gap:8px}
+    .btn:hover{filter:brightness(1.07)}.btn:disabled{opacity:.5;cursor:not-allowed}
+    .err{display:none;margin-top:14px;padding:10px 12px;border-radius:8px;background:rgba(255,107,107,.1);border:1px solid rgba(255,107,107,.3);color:var(--red);font-size:12px}
+    .err.show{display:block}.hint{margin-top:18px;font-size:11px;color:var(--text3);text-align:center;line-height:1.6}
+    .topbar{position:fixed;top:16px;right:16px}.theme-btn{width:36px;height:36px;border-radius:9px;background:var(--card);border:1px solid var(--border);color:var(--text2);display:grid;place-items:center;cursor:pointer}
+    .icon-sun{display:none}html[data-theme="light"] .icon-sun{display:block}html[data-theme="light"] .icon-moon{display:none}
+  </style>
+</head>
+<body>
+  <div class="topbar"><button class="theme-btn" id="themeBtn" title="切换主题" aria-label="切换主题">
+    <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2"/></svg>
+    <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
+  </button></div>
+  <div class="wrap">
+    <div class="brand"><span class="brand-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg></span><span class="brand-text"><strong>AI 工作台</strong><small>WORKBENCH</small></span></div>
+    <div class="card">
+      <div class="tabs"><button class="tab active" data-mode="login">登录</button><button class="tab" data-mode="register">注册</button></div>
+      <h1 id="title">欢迎回来</h1><p class="sub" id="sub">登录后即可访问你的工作平台与 AI 协同工作台</p>
+      <form id="form">
+        <label>用户名<input class="inp" id="username" autocomplete="username" placeholder="输入用户名" required /></label>
+        <label>密码<input class="inp" id="password" type="password" autocomplete="current-password" placeholder="至少 8 位" required /></label>
+        <label id="displayNameWrap" style="display:none">显示名称<input class="inp" id="displayName" placeholder="选填，如：张三" maxlength="30" /></label>
+        <button class="btn" type="submit" id="submitBtn"><span id="btnText">登录</span></button>
+      </form>
+      <div class="err" id="err"></div>
+      <p class="hint">账号数据保存在服务器本地 · 密码经 scrypt 加盐哈希，不明文存储</p>
+    </div>
+  </div>
+  <script>
+    const $ = s => document.querySelector(s);
+    let mode = 'login';
+    document.documentElement.setAttribute('data-theme', localStorage.getItem('wb-theme') || 'dark');
+    $('#themeBtn').onclick = () => { const t = document.documentElement.getAttribute('data-theme')==='dark'?'light':'dark'; document.documentElement.setAttribute('data-theme', t); localStorage.setItem('wb-theme', t); };
+    document.querySelectorAll('.tab').forEach(b => b.onclick = () => {
+      mode = b.dataset.mode;
+      document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x===b));
+      const reg = mode==='register';
+      $('#title').textContent = reg?'创建账号':'欢迎回来';
+      $('#sub').textContent = reg?'注册一个新账号以访问工作平台':'登录后即可访问你的工作平台与 AI 协同工作台';
+      $('#displayNameWrap').style.display = reg?'flex':'none';
+      $('#btnText').textContent = reg?'注册并进入':'登录';
+      $('#username').autocomplete = reg?'username':'username';
+      $('#password').autocomplete = reg?'new-password':'current-password';
+      $('#err').classList.remove('show');
+    });
+    $('#form').onsubmit = async e => {
+      e.preventDefault();
+      const btn = $('#submitBtn'); btn.disabled = true;
+      $('#err').classList.remove('show');
+      try {
+        const body = { username: $('#username').value.trim(), password: $('#password').value };
+        if (mode==='register') body.displayName = $('#displayName').value.trim();
+        const r = await fetch('/api/auth/'+(mode==='register'?'register':'login'), {
+          method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)
+        });
+        const d = await r.json();
+        if (!d.ok) throw new Error(d.error || '操作失败');
+        if (mode==='register') {
+          // 注册后自动登录
+          const lr = await fetch('/api/auth/login', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({username:body.username, password:body.password})});
+          const ld = await lr.json();
+          if (!ld.ok) { location.href='/login.html'; return; }
+        }
+        const next = new URLSearchParams(location.search).get('next');
+        location.href = next && next.startsWith('/') && !next.startsWith('//') ? next : '/index.html';
+      } catch (err) {
+        $('#err').textContent = err.message; $('#err').classList.add('show'); btn.disabled = false;
+      }
+    };
+    // 已登录直接跳转
+    fetch('/api/auth/me').then(r=>r.json()).then(d=>{ if (d.authenticated) location.href='/index.html'; }).catch(()=>{});
+  </script>
+</body>
+</html>
