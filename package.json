@@ -1,0 +1,10 @@
+{
+  "name": "ai-workbench",
+  "version": "1.0.0",
+  "private": true,
+  "description": "一站式 AI 工具聚合工作平台",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  }
+}
