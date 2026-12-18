@@ -31,14 +31,9 @@
 
 **执行节点工作方式（平台主控，WorkBuddy 执行）：** 平台派单后经实时推送（实测延迟约 1ms）送到执行节点；节点按任务号定向领取，调用 WorkBuddy 桌面版自带的内置命令行引擎（`C:\Program Files\WorkBuddy\versions\<版本>\resources\app.asar.unpacked\cli\bin\codebuddy`）用本机账号执行，结果自动回写平台并进入验收。不需要人工粘贴指令，也不需要定时轮询。
 
-**首次使用需给引擎登录一次账号**（桌面版已登录不等于命令行已登录）。在终端执行：
+**引擎不可用时自动兜底，开箱即用：** 安装包自带的内置引擎只有精简构建（不含登录界面），未登录时无法执行。此时节点自动改用「平台兜底执行」——由平台已配置的模型（当前为 DeepSeek，供应商在 `server.js` 的 `AGENT_FALLBACK_PROVIDER` 固定）作答，节点在平台目录内代为执行只读检索（读文件 / 列目录 / 搜索），直到给出最终答复；写文件仍只经平台落地执行器（预检 → 验收 → 落地）。任务不会因引擎未登录而落空，页面结论横幅会注明「本次由平台模型代为执行」。内置引擎已登录的机器自动优先使用内置引擎。
 
-```
-"C:\Program Files\WorkBuddy\versions\5.13.2\resources\app.asar.unpacked\cli\bin\codebuddy"
-/login
-```
-
-未登录时任务会立即回写失败并提示该命令，不会无限挂起。执行节点随 `watchdog.js` 一起常驻（开机自启，掉线 5 秒内自动拉起），日志在 `data/worker.log`，在线状态见协同页右上角「执行节点」徽标。
+执行节点随 `watchdog.js` 一起常驻（开机自启，掉线 5 秒内自动拉起），日志在 `data/worker.log`，在线状态见协同页右上角「执行节点」徽标。
 
 服务令牌只存哈希，只显示一次；内置执行节点的令牌由网关首次启动时自动生成（`data/worker_token`，绑定管理员）。在另一台机器另接节点时，用集成中心生成令牌，通过 `GET /api/agent/stream` 实时收单、`GET /api/agent/pull?task=<任务号>` 定向领取、`POST /api/agent/tasks/<id>/result` 回写结果。队列中 30 分钟无人领取或领取后未回写的任务自动判超时，不会阻塞后续派单。
 

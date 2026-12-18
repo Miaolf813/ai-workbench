@@ -42,6 +42,7 @@ function agentBroadcast(userId, task) {
 function agentOnlineCount(userId) { return agentStreams.get(userId)?.size || 0; }
 
 /* 供应商预设 */
+const AGENT_FALLBACK_PROVIDER = "deepseek"; // 执行节点兜底执行使用的模型供应商（与 wb-worker.js 保持一致）
 const PROVIDERS = {
   volcengine: { label: "豆包 · 火山方舟", baseUrl: "https://ark.cn-beijing.volces.com/api/v3", model: "doubao-seed-1-6-250615", keyHint: "ARK_API_KEY", doc: "https://console.volcengine.com/ark" },
   deepseek:   { label: "DeepSeek",        baseUrl: "https://api.deepseek.com/v1",             model: "deepseek-chat",         keyHint: "sk-...",          doc: "https://platform.deepseek.com" },
@@ -484,6 +485,19 @@ const server = http.createServer(wrap(async (req, res) => {
   }
   if (urlPath === "/api/agent/status" && method === "GET") {
     return sendJson(res, 200, { ok: true, online: agentOnlineCount(uid), pending: store.listTasks(uid).filter((t) => t.status === "pending").length });
+  }
+  // 执行节点兜底执行用：WorkBuddy 内置引擎不可用时，节点凭服务令牌调用平台已配置的模型（供应商由服务端固定，令牌不能任选）
+  if (urlPath === "/api/agent/chat" && method === "POST") {
+    if (!viaToken) return sendJson(res, 403, { ok: false, error: "仅执行节点服务令牌可用" });
+    const body = await readBody(req);
+    const messages = (Array.isArray(body.messages) ? body.messages : []).filter((m) => m && ["system", "user", "assistant"].includes(m.role) && typeof m.content === "string").slice(-12);
+    if (!messages.length || messages.reduce((n, m) => n + m.content.length, 0) > 200000) return sendJson(res, 400, { ok: false, error: "messages 为空或过长" });
+    const p = PROVIDERS[AGENT_FALLBACK_PROVIDER] || {};
+    const apiKey = p.baseUrl ? store.getSecret(uid, AGENT_FALLBACK_PROVIDER) : "";
+    if (!apiKey) return sendJson(res, 400, { ok: false, error: `平台尚未配置 ${(p.label || AGENT_FALLBACK_PROVIDER)} 的接口密钥，无法兜底执行` });
+    try {
+      return sendJson(res, 200, { ok: true, output: await callModel({ provider: AGENT_FALLBACK_PROVIDER, baseUrl: p.baseUrl, model: p.model, apiKey }, messages) });
+    } catch (e) { return sendJson(res, 502, { ok: false, error: "兜底模型调用失败：" + e.message }); }
   }
   if (urlPath === "/api/agent/pull" && method === "GET") {
     const wanted = new URLSearchParams(qs).get("task") || "";

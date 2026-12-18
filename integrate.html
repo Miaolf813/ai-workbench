@@ -28,7 +28,7 @@
 
         <div class="ig-steps">
           <div class="ig-step"><b>1</b><div><strong>发布任务</strong><span>在「协同工作」派单，或右侧直接发布，任务实时推送给在线执行节点。</span></div></div>
-          <div class="ig-step"><b>2</b><div><strong>执行节点实时领取并执行</strong><span>后台守护 wb-worker 常驻收单，调用本机 WorkBuddy 账号执行，无需人工粘贴指令或定时轮询。</span></div></div>
+          <div class="ig-step"><b>2</b><div><strong>执行节点实时领取并执行</strong><span>后台守护 wb-worker 常驻收单并自动执行（内置引擎未登录时由平台模型代为执行），无需人工粘贴指令或定时轮询。</span></div></div>
           <div class="ig-step"><b>3</b><div><strong>结果写回平台</strong><span>任务状态变为「已完成」，结果自动进入下一位 AI 验收，验收通过后落地到运维平台。</span></div></div>
           <div class="ig-step"><b>4</b><div><strong>服务令牌（可选）</strong><span>仅当你要在另一台机器上另接执行节点时才需要；本机内置节点已自动配好令牌。</span></div></div>
         </div>
@@ -57,7 +57,7 @@
           <div class="ig-card-head"><h2>关于豆包与 WorkBuddy 的接入方式</h2></div>
           <dl>
             <dt>豆包</dt><dd>豆包应用本身不提供可供第三方程序调用的接口，所以协同里的「豆包」节点接的是火山方舟上的豆包模型接口，用同一套账号开通即可。</dd>
-            <dt>WorkBuddy</dt><dd>WorkBuddy 桌面版自带命令行引擎。后台执行节点（wb-worker）调用该引擎、用你本机已登录的账号执行，相当于平台直接调用 WorkBuddy 干活。</dd>
+            <dt>WorkBuddy</dt><dd>后台执行节点（wb-worker）优先调用本机 WorkBuddy 内置引擎；该引擎未登录或本机未安装时，自动改由平台模型代为执行（节点在平台目录内只读检索后作答），任务不会落空，页面结论横幅会注明本次由谁执行。写文件一律经平台落地执行器（预检 → 验收 → 落地）。</dd>
             <dt>模型节点</dt><dd>协同中的推理节点统一走各模型的开放接口；由服务器托管密钥并在调用时注入。</dd>
           </dl>
         </div>

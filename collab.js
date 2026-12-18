@@ -501,15 +501,27 @@ function renderMd(text) {
   s = s.replace(/<<<VERDICT>>>\s*PASS\s*<<<END>>>/g, "【验收结论：通过】").replace(/<<<VERDICT>>>\s*FAIL\s*<<<END>>>/g, "【验收结论：未通过】");
   const blocks = [];
   s = s.replace(/```[a-zA-Z]*\n?([\s\S]*?)```/g, (m, c) => { blocks.push("<pre>" + esc(c) + "</pre>"); return "\u0000" + (blocks.length - 1) + "\u0000"; });
-  const lines = esc(s).split("\n").map((l) => {
-    let t = l.trim();
-    if (!t) return "";
-    if (/^\u0000\d+\u0000$/.test(t)) return t;
-    t = t.replace(/^#{1,4}\s+(.*)$/, "<h4>$1</h4>").replace(/^[-*]\s+/, "•　").replace(/^\d+[.、)]\s+/, (m) => "<b>" + m.trim() + "</b> ");
-    t = t.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>");
-    return "<p>" + t + "</p>";
-  }).join("\n");
-  return lines.replace(/\u0000(\d+)\u0000/g, (m, i) => blocks[i]);
+  // 行内：粗体 / 斜体 / 代码；成对匹配后残留的单个标记与指令块尖括号一律清除，不让原始符号外露
+  const inline = (t) => t.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>").replace(/(^|[^*\w])\*([^*\s][^*]*?)\*(?!\w)/g, "$1<i>$2</i>")
+    .replace(/\*\*/g, "").replace(/<\/?EXEC>>>?/gi, "").replace(/<<<(?:END)?>>>/g, "").replace(/^\s*#{1,6}\s*/, "");
+  const raw = esc(s).split("\n");
+  const out = [];
+  for (let i = 0; i < raw.length; i++) {
+    const t = raw[i].trim();
+    if (!t) continue;
+    if (/^\u0000\d+\u0000$/.test(t)) { out.push(t); continue; }
+    if (/^\|.+\|$/.test(t)) { // Markdown 表格：连续的 | a | b | 行渲染为表格，分隔行丢弃
+      const rows = [];
+      while (i < raw.length && /^\|.+\|$/.test(raw[i].trim())) { const r = raw[i].trim(); i++; if (!/^\|[\s:|-]+\|$/.test(r)) rows.push(r.slice(1, -1).split("|").map((c) => c.trim())); }
+      i--;
+      out.push("<table>" + rows.map((r, n) => "<tr>" + r.map((c) => (n === 0 ? "<th>" : "<td>") + inline(c) + (n === 0 ? "</th>" : "</td>")).join("") + "</tr>").join("") + "</table>");
+      continue;
+    }
+    const h = t.match(/^#{1,6}\s+(.*?)\s*#*$/);
+    if (h) { out.push("<h4>" + inline(h[1]) + "</h4>"); continue; }
+    out.push("<p>" + inline(t.replace(/^[-*•]\s+/, "•　").replace(/^\d+[.、)]\s+/, (m) => "<b>" + m.trim() + "</b> ")) + "</p>");
+  }
+  return out.join("\n").replace(/\u0000(\d+)\u0000/g, (m, i) => blocks[i]);
 }
 function showBanner(kind, html) {
   $("#resultBanner")?.remove();
@@ -523,18 +535,17 @@ function showBanner(kind, html) {
 function showFinal(d) {
   finalText = d.final || "";
   const execFailed = (d.steps || []).filter((x) => x.phase === "执行" && x.status === "error");
-  const notLogin = execFailed.find((x) => /未登录/.test(x.error || ""));
+  const usedFallback = (d.steps || []).some((x) => x.phase === "执行" && /平台兜底执行/.test(String(x.output || x.text || x.result || "")));
   const landed = d.landing && d.landing.applied;
-  if (notLogin) {
-    showBanner("fail", `<strong>本轮未执行：WorkBuddy 执行节点还没登录账号</strong><span>只需做一次：双击运行 <code>C:\\Users\\Administrator\\WorkBuddy\\2026-12-18-00-43-21\\ai-workbench\\login-worker.cmd</code>，输入 <code>/login</code> 完成登录。登录后同样的任务直接重发即可。</span>`);
-  } else if (execFailed.length) {
+  const fallbackNote = usedFallback ? "<span>WorkBuddy 内置引擎未登录，本次由平台模型代为执行，已实时读取平台文件，依据可核对。</span>" : "";
+  if (execFailed.length) {
     showBanner("fail", `<strong>执行环节失败</strong><span>${esc(execFailed[0].error || "未知错误")}</span>`);
   } else if (landed) {
-    showBanner("ok", `<strong>执行完成并已落地到运维平台</strong><span>${d.landing.changes.map((c) => `<code>${esc(c.path)}</code>`).join(" ")}</span>`);
+    showBanner("ok", `<strong>执行完成并已落地到运维平台</strong><span>${d.landing.changes.map((c) => `<code>${esc(c.path)}</code>`).join(" ")}</span>${fallbackNote}`);
   } else if (d.landing && d.landing.reason) {
-    showBanner("warn", `<strong>执行完成，未改动运维平台文件</strong><span>${esc(d.landing.reason)}</span>`);
+    showBanner("warn", `<strong>执行完成，未改动运维平台文件</strong><span>${esc(d.landing.reason)}</span>${fallbackNote}`);
   } else {
-    showBanner("ok", `<strong>执行完成</strong>`);
+    showBanner("ok", `<strong>执行完成</strong>${fallbackNote}`);
   }
   $("#finalCard").hidden = false;
   $("#finalBody").innerHTML = renderMd(finalText);

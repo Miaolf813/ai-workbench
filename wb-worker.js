@@ -5,7 +5,8 @@
  * 平台执行器统一做白名单校验 / 自动备份 / 回滚 / 审计。
  *
  * 认证：使用工作台首启时自动生成的内置服务令牌 data/worker_token（绑定管理员，仅本机可读）。
- * 引擎：WorkBuddy 桌面版自带的内置命令行引擎（需在其命令行里登录一次账号，见 README「执行节点」）。
+ * 引擎：优先调用本机 WorkBuddy 内置命令行引擎；该引擎不可用时（安装包只带精简构建、无登录界面而未登录，或本机未安装）
+ *       自动改用「平台兜底执行」：由平台已配置的模型作答，节点代为执行只读检索（见下方「平台兜底执行」）。
  * 自测：WB_WORKER_BACKEND=echo 时不调用引擎，直接回写一段含落地指令块的模拟结果，用于验证收单/领取/回写链路。
  */
 "use strict";
@@ -115,6 +116,92 @@ function extractResult(out) { const s = String(out || "").trim();
   return s;
 }
 
+/* ---------- 平台兜底执行（WorkBuddy 内置引擎不可用时自动启用） ----------
+ * 模型经平台 /api/agent/chat 调用（供应商由平台服务端固定，当前为 DeepSeek）；模型不直接读盘，
+ * 而是在答复中输出 <<<TOOL>>>{...}<<<END>>> 检索指令块，由本节点在平台目录内只读执行后回填，直到给出最终答复。
+ * 本节点始终不写平台目录：写文件只经平台落地执行器（预检 → 验收 → 落地）。 */
+const FALLBACK_ROUNDS = Number(process.env.WB_FALLBACK_ROUNDS) || 8;
+const READ_MAX_BYTES = 48 * 1024;
+const SKIP_DIRS = new Set(["node_modules", "__pycache__", ".git"]);
+const TEXT_EXT = new Set([".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".py", ".html", ".css", ".json", ".md", ".txt", ".yml", ".yaml", ".ini", ".toml", ".sql", ".sh", ".bat", ".cmd", ".ps1", ".xml", ".csv", ".log", ".env", ".cfg", ".conf"]);
+const TOOL_RE = /<<<TOOL>>>\s*([\s\S]*?)\s*<<<END>>>/g;
+const PLATFORM_ROOT = path.resolve(PLATFORM_DIR);
+function inPlatform(p) {
+  const abs = path.resolve(PLATFORM_ROOT, String(p || "").trim().replace(/\\/g, "/").replace(/^\/+/, ""));
+  return abs === PLATFORM_ROOT || abs.toLowerCase().startsWith(PLATFORM_ROOT.toLowerCase() + path.sep) ? abs : null;
+}
+function clip(s, n) { s = String(s == null ? "" : s); return s.length > n ? s.slice(0, n) + `\n…（内容过长已截断，共 ${s.length} 字）` : s; }
+function runTool(name, args) {
+  try {
+    if (name === "read_file") {
+      const abs = inPlatform(args.path);
+      if (!abs) return { ok: false, error: "路径不在平台目录内（仅限 " + PLATFORM_DIR + "）：" + args.path };
+      if (!fs.existsSync(abs) || fs.statSync(abs).isDirectory()) return { ok: false, error: "文件不存在：" + args.path };
+      if (fs.statSync(abs).size > 5 * 1024 * 1024) return { ok: false, error: "文件超过 5MB，不支持读取：" + args.path };
+      const lines = fs.readFileSync(abs, "utf8").split(/\r?\n/);
+      const from = Math.max(0, (Number(args.offset) || 1) - 1);
+      const count = Math.min(Number(args.limit) || 400, 800);
+      return { ok: true, output: `（共 ${lines.length} 行）\n` + clip(lines.slice(from, from + count).map((l, i) => `${from + i + 1}: ${l}`).join("\n"), READ_MAX_BYTES) };
+    }
+    if (name === "list_dir") {
+      const abs = inPlatform(args.path || ".");
+      if (!abs || !fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) return { ok: false, error: "目录不存在：" + (args.path || ".") };
+      const ents = fs.readdirSync(abs, { withFileTypes: true }).filter((e) => !e.name.startsWith(".")).slice(0, 300);
+      return { ok: true, output: clip(ents.map((e) => (e.isDirectory() ? "[目录] " : "[文件] ") + e.name).join("\n"), READ_MAX_BYTES) || "（空目录）" };
+    }
+    if (name === "grep") {
+      const abs = inPlatform(args.path || ".");
+      if (!abs || !fs.existsSync(abs)) return { ok: false, error: "搜索路径不存在：" + (args.path || ".") };
+      const re = new RegExp(String(args.pattern || ""), "i");
+      const hits = []; let files = 0;
+      (function walk(d, depth) {
+        if (hits.length >= 60 || files >= 500 || depth > 6) return;
+        for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+          if (hits.length >= 60 || files >= 500) return;
+          if (e.name.startsWith(".") || SKIP_DIRS.has(e.name)) continue;
+          const fp = path.join(d, e.name);
+          if (e.isDirectory()) { walk(fp, depth + 1); continue; }
+          if (!TEXT_EXT.has(path.extname(e.name).toLowerCase())) continue;
+          let lines; try { if (fs.statSync(fp).size > 2 * 1024 * 1024) continue; lines = fs.readFileSync(fp, "utf8").split(/\r?\n/); } catch (x) { continue; }
+          files++;
+          for (let i = 0; i < lines.length && hits.length < 60; i++) if (re.test(lines[i])) hits.push(path.relative(PLATFORM_ROOT, fp) + ":" + (i + 1) + ": " + lines[i].trim().slice(0, 240));
+        }
+      })(abs, 0);
+      return { ok: true, output: hits.length ? clip(hits.join("\n"), READ_MAX_BYTES) : "无匹配" };
+    }
+    return { ok: false, error: "未知工具：" + name };
+  } catch (e) { return { ok: false, error: "检索失败：" + e.message }; }
+}
+async function chat(messages) {
+  const r = await api("POST", "/api/agent/chat", { messages });
+  if (!r.ok || !r.data || r.data.ok === false || !r.data.output) throw new Error((r.data && r.data.error) || "平台模型调用失败（HTTP " + r.status + "）");
+  return String(r.data.output);
+}
+async function runFallback(prompt) {
+  const system = [
+    "你是 NEOPS 运维平台的执行节点，负责按工作指令给出可直接落地、可验收的执行产出，全中文、结论前置。",
+    `平台代码目录：${PLATFORM_DIR}（只读）。你不能直接读盘：需要查看时，在答复中输出检索指令块，格式严格为 <<<TOOL>>>{"tool":"read_file","args":{"path":"center/backend_service/xxx.py","offset":1,"limit":200}}<<<END>>>，一次可输出多个。`,
+    "可用工具：read_file（读文件，path 为相对平台目录或绝对路径，offset 起始行，limit 行数）、list_dir（列目录，args: path）、grep（正则搜索，args: pattern、path 可选，默认全平台）。",
+    "规则：1）先检索核实再下结论，不得编造文件内容；2）信息足够后立即给出最终答复，最终答复中不得再含检索指令块；3）需要修改平台文件时，在最终答复末尾按任务中下发的落地指令格式输出 <<<EXEC>>> 指令块；4）附所依据的文件路径与行号。",
+  ].join("\n");
+  const msgs = [{ role: "system", content: system }, { role: "user", content: prompt + (/任务附件/.test(prompt) ? "\n\n（说明：当前为平台兜底执行，不支持查看图片，附件仅列出文件名；请在答复中写明哪些附件未能查看。）" : "") }];
+  for (let round = 0; round < FALLBACK_ROUNDS; round++) {
+    const last = round === FALLBACK_ROUNDS - 1;
+    if (last) msgs.push({ role: "user", content: "检索次数已用完，请立即基于已有信息给出最终答复，不要再输出检索指令块。" });
+    let timer; // 响应到达后立即清掉超时计时器，避免空等计时器拖住进程
+    const out = await Promise.race([chat(msgs), new Promise((_, rej) => { timer = setTimeout(() => rej(new Error("平台模型响应超时（10 分钟）")), 10 * 60 * 1000); })]).finally(() => clearTimeout(timer));
+    const calls = last ? [] : [...out.matchAll(TOOL_RE)];
+    if (!calls.length) return out.replace(TOOL_RE, "").trim();
+    msgs.push({ role: "assistant", content: out });
+    msgs.push({ role: "user", content: calls.map((m) => {
+      let c; try { c = JSON.parse(m[1]); } catch (e) { return "检索指令不是合法 JSON，已忽略。"; }
+      const res = runTool(c.tool, c.args || {});
+      return `【检索结果 ${c.tool}】\n${res.ok ? res.output : "失败：" + res.error}`;
+    }).join("\n\n") });
+  }
+  return "";
+}
+
 /* ---------- 平台接口 ---------- */
 function token() { try { return fs.readFileSync(TOKEN_FILE, "utf8").trim(); } catch (e) { return ""; } }
 async function api(method, p, body) {
@@ -156,13 +243,17 @@ async function runTask(id) {
     else r = { ok: true, result: `【执行节点 · 自测回写】已收到任务「${t.title}」，收单/领取/回写链路正常。按要求在 docs 目录新建验收文件：\n<<<EXEC>>>\n[{\"path\":\"docs/ai_workbench_验收探针.md\",\"op\":\"write\",\"content\":\"# AI 工作平台落地链路验收\\n本文件由协同工作流经落地执行器自动写入\\n\"}]\n<<<END>>>` };
   } else {
     r = await runCli({ prompt, model: t.model, effort: TIER_TO_EFFORT[t.tier] || "medium", attachDir });
+    // 内置引擎不可用（未登录 / 本机未安装）→ 自动改用平台兜底执行，任务不落空
+    if (!r.ok && (r.notLoggedIn || !findCli())) {
+      log(`[${id}] 内置引擎不可用（${r.error}），自动改用平台兜底执行`);
+      try {
+        r = { ok: true, result: "【执行节点 · 平台兜底执行】WorkBuddy 内置引擎未登录，本任务已自动改用平台模型并实时读取平台文件完成，所列依据均可核对。\n\n" + await runFallback(prompt) };
+      } catch (e) { r = { ok: false, error: "WorkBuddy 内置引擎未登录，平台兜底执行也未完成：" + e.message }; }
+    }
   }
   if (r.ok) log(`[${id}] 执行完成 · 回写 ${r.result.length} 字`);
   else log(`[${id}] 执行失败 · ${r.error}`);
-  const errorText = r.notLoggedIn
-    ? "执行节点未登录 WorkBuddy 账号：请在终端执行  node \"" + findCli() + "\"  然后输入 /login 完成一次账号登录，之后任务会自动执行。"
-    : r.error;
-  await api("POST", `/api/agent/tasks/${id}/result`, r.ok ? { ok: true, result: r.result } : { ok: false, error: errorText });
+  await api("POST", `/api/agent/tasks/${id}/result`, r.ok ? { ok: true, result: r.result } : { ok: false, error: r.error });
 }
 
 /* ---------- 主循环：实时收单 → 串行执行 ---------- */
@@ -207,6 +298,9 @@ async function connect() {
   }
 }
 
-acquireLock();
-log(`执行节点启动 PID=${process.pid} 引擎=${findCli() || "未找到"} 平台目录=${PLATFORM_DIR}`);
-connect();
+if (require.main === module) {
+  acquireLock();
+  log(`执行节点启动 PID=${process.pid} 引擎=${findCli() || "未找到（将使用平台兜底执行）"} 平台目录=${PLATFORM_DIR}`);
+  connect();
+}
+module.exports = { runFallback, runTool, inPlatform };

@@ -53,6 +53,10 @@ button { cursor: pointer; }
 #finalBody h4, .cb-step-output h4 { font-size: 14px; margin: 12px 0 6px; color: var(--text); }
 #finalBody p, .cb-step-output p { margin: 4px 0; }
 #finalBody pre, .cb-step-output pre { white-space: pre-wrap; }
+#finalBody table, .cb-step-output table { border-collapse: collapse; margin: 8px 0; max-width: 100%; display: block; overflow-x: auto; font-size: 13px; }
+#finalBody th, #finalBody td, .cb-step-output th, .cb-step-output td { border: 1px solid var(--border); padding: 5px 10px; text-align: left; vertical-align: top; }
+#finalBody th, .cb-step-output th { background: var(--bg-elev-2); color: var(--text); white-space: nowrap; }
+#finalBody b, .cb-step-output b { color: var(--text); }
 .cb-icon-btn { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 9px; border: 1px solid var(--border); background: var(--bg-elev-2); color: var(--text-2); }
 .cb-icon-btn:hover { color: var(--text); }
 .icon-sun { display: none; }
