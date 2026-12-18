@@ -137,7 +137,11 @@ async function uploadFiles(fileList) {
     if (d.errors?.length) toast(d.errors.join("；"));
     await loadFiles();
     $("#attStatus").textContent = d.ok ? `已上传 ${d.files.length} 个文件` : "上传失败";
-  } catch (e) { $("#attStatus").textContent = "上传失败：" + e.message; }
+  } catch (e) {
+    $("#attStatus").textContent = location.protocol === "file:" || e.message === "Failed to fetch"
+      ? "上传失败：工作台服务未运行，请通过服务地址打开本页"
+      : "上传失败：" + e.message;
+  }
   setTimeout(() => { $("#attStatus").textContent = ""; }, 4000);
 }
 

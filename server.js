@@ -8,7 +8,7 @@ const auth = require("./auth");
 const store = require("./store");
 
 const ROOT = __dirname;
-const PORT = process.env.PORT || 8002;
+const PORT = process.env.PORT || 8003;
 const HOST = "0.0.0.0"; // 绑定所有网卡，支持局域网/公网远程访问
 const MAX_UPLOAD_BYTES = 40 * 1024 * 1024;
 
