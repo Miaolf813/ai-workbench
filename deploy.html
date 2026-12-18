@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>落地执行 · AI 工作台</title>
+<link rel="stylesheet" href="deploy.css" />
+</head>
+<body>
+<div class="dp-shell">
+  <header class="dp-topbar">
+    <a class="dp-brand" href="index.html">
+      <span class="dp-brand-mark">⚡</span>
+      <span><strong>落地执行</strong><small>指令真正写入 NEOPS 运维平台文件</small></span>
+    </a>
+    <div class="dp-topbar-right">
+      <span class="dp-root" id="dpRoot">D:\NEOPS_v11.5_Pro</span>
+      <a href="collab.html" class="dp-link">← 协同工作台</a>
+    </div>
+  </header>
+
+  <main class="dp-main">
+    <div class="dp-warn">
+      <strong>⚠ 高风险操作</strong>
+      <span>这里会真实修改运维平台文件。每次改动自动备份原文件，可一键回滚。仅管理员可用。禁止改动数据库、密钥、备份目录。</span>
+    </div>
+
+    <div class="dp-grid">
+      <!-- 左：文件读取与编辑 -->
+      <section class="dp-card">
+        <h2>1. 选择平台文件</h2>
+        <p class="dp-hint">路径相对平台根目录，例如 docs/xxx.md、center/backend_service/xxx.py</p>
+        <div class="dp-row">
+          <input type="text" id="dpPath" placeholder="docs/示例.md" />
+          <button id="dpRead" class="dp-btn">读取</button>
+        </div>
+        <div class="dp-allow" id="dpAllow">允许目录：加载中…</div>
+        <h2 style="margin-top:18px">2. 编辑内容</h2>
+        <div class="dp-mode-tabs">
+          <button class="dp-tab active" data-mode="write">整文件写入</button>
+          <button class="dp-tab" data-mode="replace">查找替换</button>
+          <button class="dp-tab" data-mode="append">追加</button>
+        </div>
+        <div id="dpReplaceRow" class="dp-row" hidden>
+          <input type="text" id="dpFind" placeholder="要查找的原文本" />
+        </div>
+        <textarea id="dpContent" placeholder="输入新内容（替换模式下为替换后的文本）" spellcheck="false"></textarea>
+        <div class="dp-actions">
+          <button id="dpPreview" class="dp-btn dp-btn-ghost">预览变更</button>
+          <button id="dpApply" class="dp-btn dp-btn-primary">执行落地</button>
+        </div>
+      </section>
+
+      <!-- 右：预览 + 历史 -->
+      <section class="dp-card">
+        <h2>变更预览</h2>
+        <div id="dpPreviewBox" class="dp-preview"><p class="dp-empty">点「预览变更」查看将要修改的文件</p></div>
+        <h2 style="margin-top:18px">执行历史 <button id="dpRefresh" class="dp-mini">刷新</button></h2>
+        <div id="dpJobs" class="dp-jobs"><p class="dp-empty">暂无执行记录</p></div>
+      </section>
+    </div>
+  </main>
+</div>
+<div class="dp-toast" id="dpToast" role="status"></div>
+<script src="deploy.js"></script>
+</body>
+</html>

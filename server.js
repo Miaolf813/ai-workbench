@@ -6,6 +6,7 @@ const fs = require("fs");
 const path = require("path");
 const auth = require("./auth");
 const store = require("./store");
+const executor = require("./executor");
 
 const ROOT = __dirname;
 const PORT = process.env.PORT || 8003;
@@ -276,7 +277,28 @@ async function runCollab(payload, emit, userId) {
   } else {
     throw new Error("未知协同模式: " + mode);
   }
-  emit("done", { mode, task, mock: useMock, steps, final, stepCount: steps.length, attachments: files.map((f) => f.name) });
+  // 落地执行：从协同产出中提取结构化变更指令并应用到 NEOPS 平台真实文件
+  let landing = null;
+  if (!useMock && payload.landing) {
+    landing = applyLanding(final, userId, task);
+    if (landing) emit("landing", landing);
+  }
+  emit("done", { mode, task, mock: useMock, steps, final, stepCount: steps.length, attachments: files.map((f) => f.name), landing });
+}
+
+/* 从协同产出中提取 <<<EXEC>...</EXEC> 的 JSON 指令块并落地 */
+function applyLanding(finalText, userId, taskDesc) {
+  const m = /<<<EXEC>\s*([\s\S]*?)\s*<\/EXEC>>>/.exec(String(finalText || ""));
+  if (!m) return { applied: false, reason: "协同产出中未找到落地指令块" };
+  let ops;
+  try { ops = JSON.parse(m[1]); } catch (e) { return { applied: false, reason: "落地指令 JSON 解析失败：" + e.message }; }
+  if (!Array.isArray(ops) || !ops.length) return { applied: false, reason: "落地指令为空" };
+  try {
+    const job = executor.apply(null, ops, { by: "collab", userId, note: String(taskDesc).slice(0, 200) });
+    return { applied: job.status === "applied", job, changes: job.changes.map((c) => ({ path: c.path, op: c.op })) };
+  } catch (e) {
+    return { applied: false, reason: e.message };
+  }
 }
 
 /* ---------- 静态文件 ---------- */
@@ -430,6 +452,44 @@ const server = http.createServer(wrap(async (req, res) => {
     return sendJson(res, 200, { ok: true, task, pushed });
   }
   if (urlPath === "/api/tasks" && method === "GET") return sendJson(res, 200, { tasks: store.listTasks(uid) });
+
+  /* ===== 落地执行（改 NEOPS 平台真实文件，仅管理员） ===== */
+  const isAdmin = () => user.role === "admin";
+  if (urlPath === "/api/exec/meta" && method === "GET") {
+    return sendJson(res, 200, { ok: true, admin: isAdmin(), root: executor.PLATFORM_ROOT, allowDirs: executor.ALLOW_DIRS, denyDirs: executor.DENY_SEGMENTS });
+  }
+  if (urlPath === "/api/exec/read" && method === "POST") {
+    if (!isAdmin()) return sendJson(res, 403, { ok: false, error: "仅管理员可读取平台文件" });
+    const body = await readBody(req);
+    try { return sendJson(res, 200, executor.readFile(body.path)); }
+    catch (e) { return sendJson(res, 400, { ok: false, error: e.message }); }
+  }
+  if (urlPath === "/api/exec/preview" && method === "POST") {
+    if (!isAdmin()) return sendJson(res, 403, { ok: false, error: "仅管理员可预览平台变更" });
+    const body = await readBody(req);
+    try {
+      const changes = executor.preview(body.ops || []).map(({ _after, _before, ...pub }) => pub);
+      return sendJson(res, 200, { ok: true, changes });
+    } catch (e) { return sendJson(res, 400, { ok: false, error: e.message }); }
+  }
+  if (urlPath === "/api/exec/apply" && method === "POST") {
+    if (!isAdmin()) return sendJson(res, 403, { ok: false, error: "仅管理员可执行落地变更" });
+    const body = await readBody(req);
+    if (!body.confirm) return sendJson(res, 400, { ok: false, error: "必须确认 confirm=true 才执行" });
+    try {
+      const job = executor.apply(body.jobId, body.ops || [], { by: user.username, note: body.note || "", taskId: body.taskId || "" });
+      return sendJson(res, 200, { ok: job.status === "applied", job });
+    } catch (e) { return sendJson(res, 400, { ok: false, error: e.message }); }
+  }
+  if (urlPath === "/api/exec/jobs" && method === "GET") {
+    if (!isAdmin()) return sendJson(res, 403, { ok: false, error: "仅管理员可查看" });
+    return sendJson(res, 200, { ok: true, jobs: executor.listJobs() });
+  }
+  const mRollback = /^\/api\/exec\/rollback\/([A-Za-z0-9_]+)$/.exec(urlPath);
+  if (mRollback && method === "POST") {
+    if (!isAdmin()) return sendJson(res, 403, { ok: false, error: "仅管理员可回滚" });
+    return sendJson(res, 200, executor.rollback(mRollback[1]));
+  }
 
   /* ===== 服务令牌 ===== */
   if (urlPath === "/api/tokens" && method === "POST") { const body = await readBody(req); return sendJson(res, 200, { ok: true, token: store.createToken(uid, body.name) }); }
