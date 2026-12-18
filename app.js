@@ -66,14 +66,25 @@ const DEFAULT_STATE = {
 /* ---------- 工作空间定义 ---------- */
 // 预置运维工作空间：服务于 NEOPS 新能源运维平台的日常工作
 const OPS_WORKSPACE_ID = "ws_ops";
+// 绑定的真实运维平台（来自本机事实）
+const OPS_PLATFORM = {
+  name: "NEOPS_v11.5_Pro",
+  desc: "新能源运维平台 · 集控端 + 场站端 + 手机 APP",
+  path: "D:\\NEOPS_v11.5_Pro",
+  backend: "http://localhost:8002/",
+  station: "印尼宾坦港湾光伏（station_id=1，92 台设备，13.06MW）+ 4 个云场站",
+  chains: "工单 / 告警 / 两票 / 反馈闭环",
+  isolation: "一场站一库多租户，主库 neops_center + 各场站子库",
+};
 const OPS_PRESET = {
   todos: [
     { id: "ops_t1", text: "查看昨夜告警清单，确认是否有未闭环项", done: false, ts: Date.now() },
     { id: "ops_t2", text: "巡检场站设备在线率与发电量", done: false, ts: Date.now() },
     { id: "ops_t3", text: "跟进待处理工单，核对两票执行情况", done: false, ts: Date.now() },
   ],
-  notes: "运维工作空间\n\n用途：围绕 NEOPS 运维平台，聚合告警、工单、两票、巡检、报告等工作。\n\n建议：把常用场站后台、监控、报表页面加到「我添加的工具」，并在 AI 协同工作台里用「做诊断」「改汇报」快速模板。",
+  notes: `绑定平台：${OPS_PLATFORM.name}\n代码目录：${OPS_PLATFORM.path}\n核心链路：${OPS_PLATFORM.chains}\n\n用途：围绕 NEOPS 运维平台，聚合告警、工单、两票、巡检、报告等工作。\n\n建议：把常用场站后台、监控、报表页面加到「我添加的工具」，并在 AI 协同工作台里用「做诊断」「改汇报」快速模板。`,
   toolIds: [],
+  platform: OPS_PLATFORM,
 };
 
 function uid() { return "id_" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4); }
@@ -83,9 +94,10 @@ function makeDefaultWorkspaces() {
     ...structuredClone(DEFAULT_STATE),
     todos: OPS_PRESET.todos.map((t) => ({ ...t })),
     notes: OPS_PRESET.notes,
+    platform: structuredClone(OPS_PLATFORM),
   };
   return [
-    { id: OPS_WORKSPACE_ID, name: "运维平台", icon: "⚡", desc: "NEOPS 新能源运维平台", builtin: true, data: opsData },
+    { id: OPS_WORKSPACE_ID, name: "运维平台", icon: "⚡", desc: "NEOPS 新能源运维平台", builtin: true, platform: OPS_PLATFORM, data: opsData },
     { id: "ws_default", name: "我的工作台", icon: "🧰", desc: "通用工作空间", builtin: true, data: structuredClone(DEFAULT_STATE) },
   ];
 }
@@ -101,7 +113,15 @@ function loadWorkspaces() {
     const raw = localStorage.getItem(WS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed && Array.isArray(parsed.spaces) && parsed.spaces.length) return parsed;
+      if (parsed && Array.isArray(parsed.spaces) && parsed.spaces.length) {
+        // 迁移：给运维平台空间补上平台绑定（不覆盖用户已有的待办/便签/收藏）
+        const ops = parsed.spaces.find((s) => s.id === OPS_WORKSPACE_ID);
+        if (ops) {
+          ops.platform = structuredClone(OPS_PLATFORM);
+          if (ops.data && !ops.data.platform) ops.data.platform = structuredClone(OPS_PLATFORM);
+        }
+        return parsed;
+      }
     }
   } catch (e) { console.warn("读取工作空间失败", e); }
   // 迁移：把旧的单体 state 作为"我的工作台"初始数据
@@ -164,6 +184,9 @@ const el = {
   wsList: $("#wsList"), wsAdd: $("#wsAdd"), wsName: $("#wsName"), wsIcon: $("#wsIcon"), wsDesc: $("#wsDesc"),
   wsCurrentName: $("#wsCurrentName"), wsCurrentIcon: $("#wsCurrentIcon"), wsPanel: $("#wsPanel"), wsToggle: $("#wsToggle"),
   wsBackdrop: $("#wsBackdrop"), wsDelete: $("#wsDelete"), wsSave: $("#wsSave"), wsCancel: $("#wsCancel"),
+  platformCard: $("#platformCard"), platformName: $("#platformName"), platformDesc: $("#platformDesc"),
+  platformPath: $("#platformPath"), platformStation: $("#platformStation"), platformChains: $("#platformChains"),
+  platformIso: $("#platformIso"), platformOpen: $("#platformOpen"),
 };
 
 /* ---------- 工具函数 ---------- */
@@ -212,6 +235,7 @@ function switchWorkspace(id) {
   if (el.searchInput) el.searchInput.value = "";
   applyTheme();
   renderWorkspace();
+  renderPlatform();
   syncCollabLink();
   renderTools();
   renderTodos();
@@ -220,10 +244,28 @@ function switchWorkspace(id) {
   toast(`已切换到「${activeWorkspace().name}」`);
 }
 
+function renderPlatform() {
+  const p = activeWorkspace()?.platform;
+  if (!el.platformCard) return;
+  if (!p) { el.platformCard.hidden = true; return; }
+  el.platformCard.hidden = false;
+  if (el.platformName) el.platformName.textContent = p.name || "—";
+  if (el.platformDesc) el.platformDesc.textContent = p.desc || "";
+  if (el.platformPath) el.platformPath.textContent = p.path || "—";
+  if (el.platformStation) el.platformStation.textContent = p.station || "—";
+  if (el.platformChains) el.platformChains.textContent = p.chains || "—";
+  if (el.platformIso) el.platformIso.textContent = p.isolation || "—";
+  if (el.platformOpen) el.platformOpen.href = p.backend || "#";
+}
+
 function syncCollabLink() {
+  const ws = activeWorkspace();
+  const p = ws.platform;
   $$(".cb-entry").forEach((a) => {
     const base = "collab.html";
-    a.href = `${base}?ws=${encodeURIComponent(activeWorkspace().id)}&name=${encodeURIComponent(activeWorkspace().name)}`;
+    let href = `${base}?ws=${encodeURIComponent(ws.id)}&name=${encodeURIComponent(ws.name)}`;
+    if (p) href += `&platform=${encodeURIComponent(p.name)}&path=${encodeURIComponent(p.path || "")}`;
+    a.href = href;
   });
 }
 
@@ -274,7 +316,7 @@ function saveWsForm() {
   el.wsBackdrop.hidden = true;
   currentFilter = "all"; searchQuery = "";
   if (el.searchInput) el.searchInput.value = "";
-  applyTheme(); renderWorkspace(); syncCollabLink(); renderTools(); renderTodos();
+  applyTheme(); renderWorkspace(); renderPlatform(); syncCollabLink(); renderTools(); renderTodos();
   if (el.notesArea) el.notesArea.value = state.notes || "";
 }
 
@@ -288,7 +330,7 @@ function deleteWs() {
   try { localStorage.setItem(WS_KEY, JSON.stringify(workspaceStore)); } catch (e) {}
   el.wsBackdrop.hidden = true;
   state = loadState();
-  applyTheme(); renderWorkspace(); renderTools(); renderTodos();
+  applyTheme(); renderWorkspace(); renderPlatform(); renderTools(); renderTodos();
   if (el.notesArea) el.notesArea.value = state.notes || "";
   toast("工作空间已删除");
 }
@@ -721,6 +763,7 @@ function init() {
   applyTheme();
   fillCategorySelects();
   renderWorkspace();
+  renderPlatform();
   renderCategoryNav();
   syncCollabLink();
 
