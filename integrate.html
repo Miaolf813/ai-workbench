@@ -53,10 +53,19 @@
           <pre class="ig-prompt" id="promptText"></pre>
         </div>
 
+        <div class="ig-card">
+          <div class="ig-card-head"><h2>豆包接入（本机豆包账号）</h2><button class="ig-btn primary" id="doubaoQrBtn" type="button">生成登录二维码</button></div>
+          <p class="ig-tip" id="doubaoStatus">检查中…</p>
+          <div id="doubaoQrBox" hidden style="text-align:center;padding:14px 0 4px">
+            <img id="doubaoQrImg" alt="豆包登录二维码" style="width:220px;height:220px;image-rendering:pixelated;background:#fff;border-radius:10px;padding:8px" />
+            <div class="ig-tip" id="doubaoQrTip" style="margin-top:8px">二维码约 1 分钟内有效：出现后请立刻用手机豆包 App 扫码，并在手机上点确认。</div>
+          </div>
+        </div>
+
         <div class="ig-card facts">
           <div class="ig-card-head"><h2>关于豆包与 WorkBuddy 的接入方式</h2></div>
           <dl>
-            <dt>豆包</dt><dd>豆包应用本身不提供可供第三方程序调用的接口，所以协同里的「豆包」节点接的是火山方舟上的豆包模型接口，用同一套账号开通即可。</dd>
+            <dt>豆包</dt><dd>通过豆包官方命令行工具（豆包 CLI）用你本机登录的豆包账号执行。在该卡片生成二维码、手机豆包扫码一次即可；之后在「协同工作」里添加 AI 时选「豆包（本机豆包账号）」。无需 API 密钥。</dd>
             <dt>WorkBuddy</dt><dd>后台执行节点（wb-worker）优先调用本机 WorkBuddy 内置引擎；该引擎未登录或本机未安装时，自动改由平台模型代为执行（节点在平台目录内只读检索后作答），任务不会落空，页面结论横幅会注明本次由谁执行。写文件一律经平台落地执行器（预检 → 验收 → 落地）。</dd>
             <dt>模型节点</dt><dd>协同中的推理节点统一走各模型的开放接口；由服务器托管密钥并在调用时注入。</dd>
           </dl>

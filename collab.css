@@ -50,7 +50,16 @@ button { cursor: pointer; }
 .cb-banner span { color: var(--text-2); }
 .cb-banner code { word-break: break-all; }
 /* ---- 结果排版 ---- */
-#finalBody h4, .cb-step-output h4 { font-size: 14px; margin: 12px 0 6px; color: var(--text); }
+#finalBody h4, .cb-step-output h4 { font-family: inherit; font-weight: 600; font-size: 13.5px; margin: 10px 0 4px; color: var(--text); }
+/* ---- 协同过程区：长产出默认折叠，字体与正文一致 ---- */
+.cb-step-output { font-family: inherit; }
+.cb-step-output.clamp { max-height: 176px; overflow: hidden; position: relative; }
+.cb-step-output.clamp:not(.open)::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 48px; background: linear-gradient(to bottom, rgba(0,0,0,0), var(--bg-elev, var(--bg))); pointer-events: none; }
+.cb-step-output.open { max-height: none; }
+.cb-step-more { margin-top: 6px; padding: 0; border: 0; background: none; font-family: inherit; font-size: 12px; color: var(--accent); cursor: pointer; }
+.cb-step-input { max-height: 54px; overflow: hidden; }
+.cb-final-body { max-height: 46vh; overflow-y: auto; }
+.cb-stream { min-height: 150px; }
 #finalBody p, .cb-step-output p { margin: 4px 0; }
 #finalBody pre, .cb-step-output pre { white-space: pre-wrap; }
 #finalBody table, .cb-step-output table { border-collapse: collapse; margin: 8px 0; max-width: 100%; display: block; overflow-x: auto; font-size: 13px; }

@@ -4,6 +4,7 @@
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
+const { spawn } = require("child_process");
 const auth = require("./auth");
 const store = require("./store");
 const executor = require("./executor");
@@ -53,6 +54,7 @@ const PROVIDERS = {
   openrouter: { label: "OpenRouter",      baseUrl: "https://openrouter.ai/api/v1",            model: "openai/gpt-4o-mini",    keyHint: "sk-or-...",       doc: "https://openrouter.ai" },
   ollama:     { label: "Ollama 本地",     baseUrl: "http://localhost:11434/v1",                model: "qwen2.5",               keyHint: "无需 Key",        doc: "https://ollama.com", noKey: true },
   workbuddy:  { label: "WorkBuddy（本机账号）", baseUrl: "",                                  model: "WorkBuddy 内置模型",     keyHint: "无需 Key · 用已登录账号", doc: "https://www.workbuddy.cn", noKey: true, queue: true },
+  doubao:     { label: "豆包（本机豆包账号）", baseUrl: "",                                   model: "豆包默认模型",           keyHint: "无需 Key · 用已登录的豆包账号", doc: "https://www.npmjs.com/package/@bytedance/doubao-cli", noKey: true, cli: true },
   custom:     { label: "自定义 (OpenAI 兼容)", baseUrl: "",                                   model: "",                      keyHint: "自定义",          doc: "" },
 };
 
@@ -90,6 +92,7 @@ function wrap(handler) {
 
 /* ---------- 模型调用 ---------- */
 async function callModel(agent, messages, opts = {}) {
+  if (agent.provider === "doubao" || agent.cli) return callDoubao(agent, messages, opts); // 豆包：经官方豆包命令行工具，用本机已登录的豆包账号
   const base = (agent.baseUrl || "").replace(/\/+$/, "");
   if (!base) throw new Error("未配置接口地址 (baseUrl)");
   const headers = { "Content-Type": "application/json" };
@@ -97,7 +100,7 @@ async function callModel(agent, messages, opts = {}) {
   const payload = {
     model: agent.model, messages,
     temperature: opts.temperature ?? 0.7,
-    max_tokens: opts.maxTokens ?? 1600, stream: false,
+    max_tokens: opts.maxTokens ?? 8000, stream: false, // 1600 会把派发指令/验收结论截断在句中，统一放宽
   };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 90000);
@@ -110,6 +113,78 @@ async function callModel(agent, messages, opts = {}) {
     if (!content) throw new Error("响应无内容");
     return String(content);
   } finally { clearTimeout(timer); }
+}
+
+/* ---------- 豆包：官方豆包命令行工具（@bytedance/doubao-cli，装在 data/doubao-cli），用本机已登录的豆包账号 ---------- */
+const DOUBAO_DIR = path.join(ROOT, "data", "doubao-cli");
+const DOUBAO_RUN = path.join(DOUBAO_DIR, "node_modules", "@bytedance", "doubao-cli", "scripts", "run.cjs");
+const DOUBAO_CWD = path.join(ROOT, "data", "doubao_cwd"); // 隔离工作区：豆包只在这个空目录内工作，不直接读写运维平台目录
+const DOUBAO_QR = path.join(ROOT, "data", "doubao-login-qr.png");
+let doubaoLoginProc = null, doubaoQrAt = 0;
+function doubaoInstalled() { try { return fs.existsSync(DOUBAO_RUN); } catch (e) { return false; } }
+/* 网关由开机计划任务以 SYSTEM 账户运行，其用户目录是 systemprofile，找不到按用户安装的豆包命令行运行时与登录态；
+ * 这里把子进程的用户目录显式指向工作台所属用户的目录（工作台位于 C:\Users\<用户>\ 之下时自动识别，亦可用 WB_PROFILE_DIR 指定）。 */
+function doubaoEnv() {
+  const m = /^(C:\\Users\\[^\\]+)(?:\\|$)/i.exec(ROOT);
+  const profile = process.env.WB_PROFILE_DIR || (m ? m[1] : "");
+  if (!profile) return { ...process.env };
+  return { ...process.env, USERPROFILE: profile, HOME: profile, LOCALAPPDATA: path.join(profile, "AppData", "Local"), APPDATA: path.join(profile, "AppData", "Roaming") };
+}
+function doubaoSpawn(args, input, timeoutMs) {
+  return new Promise((resolve) => {
+    if (!doubaoInstalled()) return resolve({ ok: false, error: "未安装豆包命令行工具（ai-workbench/data/doubao-cli）" });
+    let out = "", err = "", done = false, child;
+    try {
+      fs.mkdirSync(DOUBAO_CWD, { recursive: true });
+      child = spawn(process.execPath, [DOUBAO_RUN, ...args], { cwd: DOUBAO_DIR, windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: doubaoEnv() });
+    } catch (e) { return resolve({ ok: false, error: "豆包命令行启动失败：" + e.message }); }
+    const finish = (r) => { if (done) return; done = true; clearTimeout(timer); try { child.kill(); } catch (e) {} resolve(r); };
+    const timer = setTimeout(() => finish({ ok: false, error: "豆包响应超时（" + Math.round(timeoutMs / 1000) + " 秒）" }), timeoutMs);
+    child.stdout.on("data", (d) => { out += d; });
+    child.stderr.on("data", (d) => { err += d; });
+    child.on("error", (e) => finish({ ok: false, error: "豆包命令行进程错误：" + e.message }));
+    child.on("close", (code) => finish({ ok: true, code, out, err }));
+    child.stdin.on("error", () => {});
+    child.stdin.end(input || "");
+  });
+}
+/* --output-format json 的结果字段以实际版本为准：按优先级取首个非空字符串字段，取不到则回退原文 */
+function doubaoText(out) {
+  const s = String(out || "").trim();
+  if (!s) return "";
+  const candidates = [s, ...s.split(/\r?\n/).reverse().filter((l) => l.trim().startsWith("{"))];
+  for (const t of candidates) {
+    try {
+      const seen = new Set();
+      const pick = (x, depth) => {
+        if (!x || typeof x !== "object" || depth > 5 || seen.has(x)) return null;
+        seen.add(x);
+        for (const k of ["result", "response", "text", "output", "content", "answer", "final_output", "finalOutput", "last_message"]) if (typeof x[k] === "string" && x[k].trim()) return x[k];
+        for (const v of Object.values(x)) { const hit = pick(v, depth + 1); if (hit) return hit; }
+        return null;
+      };
+      const hit = pick(JSON.parse(t), 0);
+      if (hit) return hit;
+    } catch (e) {}
+  }
+  return s;
+}
+async function callDoubao(agent, messages, opts = {}) {
+  const text = (c) => typeof c === "string" ? c : Array.isArray(c) ? c.filter((p) => p && p.type === "text").map((p) => p.text).join("\n") : "";
+  const body = (messages || []).map((m) => m.role === "system" ? "【系统要求】\n" + text(m.content) : m.role === "assistant" ? "【此前的答复】\n" + text(m.content) : "【输入】\n" + text(m.content)).join("\n\n");
+  const prompt = (body + "\n\n【要求】以上是本次调用的完整上下文，请直接给出对最后一条【输入】的答复，不要复述上下文。").slice(0, 250000);
+  const model = String(agent.model || "").trim();
+  // 隔离工作区 + 风险操作需确认：无人值守下无法确认，豆包只能读题作答，不能改文件或执行命令
+  const args = ["-p", "-", "--output-format", "json", "--permission-mode", "ask_risky", "-C", DOUBAO_CWD, ...(model && !/默认|内置/.test(model) ? ["--model", model] : [])];
+  const r = await doubaoSpawn(args, prompt, opts.timeoutMs || 240000);
+  if (!r.ok) throw new Error(r.error);
+  const all = r.out + "\n" + r.err;
+  if (/login_required/i.test(all)) throw new Error("豆包未登录：请到「集成中心 → 豆包接入」生成登录二维码，用手机豆包扫码");
+  const result = doubaoText(r.out);
+  const fail = all.match(/^\s*([a-z_]+): (.+)$/m);
+  if (fail && !result) throw new Error("豆包返回错误 " + fail[1] + "：" + fail[2].slice(0, 200));
+  if (!result) throw new Error("豆包无输出：" + String(r.err || "").slice(0, 200));
+  return result;
 }
 
 function mockOutput(agent, phase, task, extra = "") {
@@ -496,7 +571,7 @@ const server = http.createServer(wrap(async (req, res) => {
     const apiKey = p.baseUrl ? store.getSecret(uid, AGENT_FALLBACK_PROVIDER) : "";
     if (!apiKey) return sendJson(res, 400, { ok: false, error: `平台尚未配置 ${(p.label || AGENT_FALLBACK_PROVIDER)} 的接口密钥，无法兜底执行` });
     try {
-      return sendJson(res, 200, { ok: true, output: await callModel({ provider: AGENT_FALLBACK_PROVIDER, baseUrl: p.baseUrl, model: p.model, apiKey }, messages) });
+      return sendJson(res, 200, { ok: true, output: await callModel({ provider: AGENT_FALLBACK_PROVIDER, baseUrl: p.baseUrl, model: p.model, apiKey }, messages, { maxTokens: 8000, timeoutMs: 240000 }) });
     } catch (e) { return sendJson(res, 502, { ok: false, error: "兜底模型调用失败：" + e.message }); }
   }
   if (urlPath === "/api/agent/pull" && method === "GET") {
@@ -600,6 +675,34 @@ const server = http.createServer(wrap(async (req, res) => {
   if (urlPath === "/api/tokens" && method === "GET") return sendJson(res, 200, { tokens: store.listTokens(uid) });
   const mTok = /^\/api\/tokens\/([a-f0-9]{12})$/.exec(urlPath);
   if (mTok && method === "DELETE") return sendJson(res, 200, store.revokeToken(uid, mTok[1]));
+
+  /* ===== 豆包接入：登录状态 / 登录二维码（仅管理员，二维码有效期约 1 分钟，过期后重新生成） ===== */
+  if (urlPath === "/api/doubao/status" && method === "GET") {
+    if (!doubaoInstalled()) return sendJson(res, 200, { ok: true, installed: false, loggedIn: false });
+    const r = await doubaoSpawn(["auth", "status", "--verify"], "", 30000);
+    const all = r.ok ? (r.out + "\n" + r.err) : (r.error || "");
+    // 只有输出明确且不含「未登录 / 无法启动 / 缺失 / 错误」等标记才算已登录；空输出或异常一律按未登录处理
+    const BAD = /login_required|auth_unavailable|internal_error|无法启动|缺失|无效|ENOENT|error/i;
+    return sendJson(res, 200, { ok: true, installed: true, loggedIn: !!r.ok && !!all.trim() && !BAD.test(all), detail: String(all).trim().slice(0, 200) });
+  }
+  if (urlPath === "/api/doubao/login-qr" && method === "POST") {
+    if (user.role !== "admin") return sendJson(res, 403, { ok: false, error: "仅管理员可生成豆包登录二维码" });
+    if (!doubaoInstalled()) return sendJson(res, 400, { ok: false, error: "未安装豆包命令行工具" });
+    if (doubaoLoginProc) return sendJson(res, 200, { ok: true, pending: true });
+    const proc = spawn(process.execPath, [DOUBAO_RUN, "login", "--qr=png"], { cwd: DOUBAO_DIR, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: doubaoEnv() });
+    doubaoLoginProc = proc; doubaoQrAt = 0; let buf = "";
+    const take = (d) => { buf += d; const m = buf.match(/QR_IMAGE=(.+)/); if (m && !doubaoQrAt) { try { fs.copyFileSync(m[1].trim(), DOUBAO_QR); doubaoQrAt = Date.now(); } catch (e) {} } };
+    proc.stdout.on("data", take); proc.stderr.on("data", take);
+    proc.on("error", () => { doubaoLoginProc = null; });
+    proc.on("close", () => { doubaoLoginProc = null; doubaoQrAt = 0; try { fs.unlinkSync(DOUBAO_QR); } catch (e) {} });
+    for (let i = 0; i < 40 && !doubaoQrAt; i++) await new Promise((r) => setTimeout(r, 250));
+    return sendJson(res, 200, doubaoQrAt ? { ok: true } : { ok: false, error: "二维码生成失败：" + buf.slice(0, 200) });
+  }
+  if (urlPath === "/api/doubao/qr" && method === "GET") {
+    if (user.role !== "admin" || !fs.existsSync(DOUBAO_QR)) return sendJson(res, 404, { ok: false, error: "二维码不存在或已过期" });
+    res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+    return res.end(fs.readFileSync(DOUBAO_QR));
+  }
 
   /* ===== 单模型直调 ===== */
   if (urlPath === "/api/chat" && method === "POST") {

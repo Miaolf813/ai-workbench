@@ -105,5 +105,35 @@ $("#themeBtn").addEventListener("click", () => {
 });
 
 $("#promptText").textContent = buildPrompt();
-(async () => { await loadFiles(); await loadTokens(); await loadTasks(); })();
+(async () => { await loadFiles(); await loadTokens(); await loadTasks(); refreshDoubao(); })();
 setInterval(async () => { await loadTasks(); await loadTokens(); }, 5000);
+
+/* ---- 豆包接入：登录状态 + 登录二维码（二维码约 1 分钟有效，点击按钮后立刻出现，扫完自动显示登录成功） ---- */
+let doubaoTimer = null;
+async function doubaoStatus() { try { return await api("/api/doubao/status"); } catch (e) { return { installed: false }; } }
+async function refreshDoubao() {
+  const s = await doubaoStatus(); const el = $("#doubaoStatus"), btn = $("#doubaoQrBtn");
+  if (!s.installed) { el.textContent = "豆包命令行工具未安装（ai-workbench/data/doubao-cli），无法接入。"; btn.disabled = true; return; }
+  if (s.loggedIn) {
+    el.textContent = "已登录：在「协同工作」添加 AI 时选择「豆包（本机豆包账号）」即可参与协同。";
+    btn.hidden = true; $("#doubaoQrBox").hidden = true;
+    if (doubaoTimer) { clearInterval(doubaoTimer); doubaoTimer = null; toast("豆包登录成功"); }
+    return;
+  }
+  el.textContent = "未登录：点击「生成登录二维码」，出现后立刻用手机豆包 App 扫码并在手机上确认（二维码约 1 分钟内有效，过期后重新点击生成）。";
+}
+$("#doubaoQrBtn").addEventListener("click", async () => {
+  const btn = $("#doubaoQrBtn"); btn.disabled = true; btn.textContent = "正在生成…";
+  const d = await api("/api/doubao/login-qr", { method: "POST" });
+  btn.disabled = false; btn.textContent = "重新生成二维码";
+  if (!d.ok) return toast(d.error || "二维码生成失败");
+  if (!d.pending) { $("#doubaoQrBox").hidden = false; $("#doubaoQrImg").src = "/api/doubao/qr?t=" + Date.now(); }
+  if (doubaoTimer) clearInterval(doubaoTimer);
+  doubaoTimer = setInterval(async () => {
+    const s = await doubaoStatus();
+    if (s.loggedIn) { refreshDoubao(); return; }
+    // 二维码已过期（文件被清除）：图片加载失败即提示重新生成
+    const img = new Image(); img.onload = () => {}; img.onerror = () => { if (doubaoTimer) { clearInterval(doubaoTimer); doubaoTimer = null; $("#doubaoQrBox").hidden = true; $("#doubaoStatus").textContent = "二维码已过期，请重新点击「重新生成二维码」，出现后立刻扫码。"; } };
+    img.src = "/api/doubao/qr?probe=" + Date.now();
+  }, 3000);
+});

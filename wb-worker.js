@@ -182,16 +182,26 @@ async function runFallback(prompt) {
     "你是 NEOPS 运维平台的执行节点，负责按工作指令给出可直接落地、可验收的执行产出，全中文、结论前置。",
     `平台代码目录：${PLATFORM_DIR}（只读）。你不能直接读盘：需要查看时，在答复中输出检索指令块，格式严格为 <<<TOOL>>>{"tool":"read_file","args":{"path":"center/backend_service/xxx.py","offset":1,"limit":200}}<<<END>>>，一次可输出多个。`,
     "可用工具：read_file（读文件，path 为相对平台目录或绝对路径，offset 起始行，limit 行数）、list_dir（列目录，args: path）、grep（正则搜索，args: pattern、path 可选，默认全平台）。",
-    "规则：1）先检索核实再下结论，不得编造文件内容；2）信息足够后立即给出最终答复，最终答复中不得再含检索指令块；3）需要修改平台文件时，在最终答复末尾按任务中下发的落地指令格式输出 <<<EXEC>>> 指令块；4）附所依据的文件路径与行号。",
+    "规则：1）先检索核实再下结论，不得编造文件内容；2）信息足够后立即给出最终答复，最终答复中不得再含检索指令块；3）任务若带有【落地指令约定】：经检索确认需要改文件时，最终答复必须以 <<<EXEC>>>…<<<END>>> 指令块结尾（没有指令块平台就不会落地）；经检索确认无需改文件时，在末尾单独一行输出 <<<NOEXEC>>>理由<<<END>>>；不得以「需用户确认」代替二者之一；4）附所依据的文件路径与行号。",
   ].join("\n");
   const msgs = [{ role: "system", content: system }, { role: "user", content: prompt + (/任务附件/.test(prompt) ? "\n\n（说明：当前为平台兜底执行，不支持查看图片，附件仅列出文件名；请在答复中写明哪些附件未能查看。）" : "") }];
+  let reminded = false; // 任务带落地约定而答复漏了指令块时，只追问一次
   for (let round = 0; round < FALLBACK_ROUNDS; round++) {
     const last = round === FALLBACK_ROUNDS - 1;
-    if (last) msgs.push({ role: "user", content: "检索次数已用完，请立即基于已有信息给出最终答复，不要再输出检索指令块。" });
+    if (last) msgs.push({ role: "user", content: "检索与追问次数已用完，请立即基于已有信息给出最终答复，不要再输出检索指令块。" });
     let timer; // 响应到达后立即清掉超时计时器，避免空等计时器拖住进程
     const out = await Promise.race([chat(msgs), new Promise((_, rej) => { timer = setTimeout(() => rej(new Error("平台模型响应超时（10 分钟）")), 10 * 60 * 1000); })]).finally(() => clearTimeout(timer));
     const calls = last ? [] : [...out.matchAll(TOOL_RE)];
-    if (!calls.length) return out.replace(TOOL_RE, "").trim();
+    if (!calls.length) {
+      const text = out.replace(TOOL_RE, "").trim();
+      // 任务要求落地但答复没有指令块 → 追问一次，强制二选一（给指令块 / 明确声明无需改动），避免任务不了了之
+      if (!reminded && /【落地指令约定】/.test(prompt) && !/<<<EXEC>>>/.test(text) && !/<<<NOEXEC>>>/.test(text) && round < FALLBACK_ROUNDS - 1) {
+        reminded = true;
+        msgs.push({ role: "assistant", content: out }, { role: "user", content: "任务带有【落地指令约定】，但你的答复没有落地指令块，平台不会落地任何改动。现在必须二选一，并在答复最末尾输出对应标记：\nA）经检索确认需要改文件 → 输出完整的 <<<EXEC>>>…<<<END>>> 指令块（只写你已检索核实过的文件；replace 的 find 必须逐字取自文件原文）；\nB）经检索确认无需改任何文件 → 单独一行输出 <<<NOEXEC>>>理由<<<END>>>。\n不要以「需用户确认」代替二者之一。" });
+        continue;
+      }
+      return text;
+    }
     msgs.push({ role: "assistant", content: out });
     msgs.push({ role: "user", content: calls.map((m) => {
       let c; try { c = JSON.parse(m[1]); } catch (e) { return "检索指令不是合法 JSON，已忽略。"; }

@@ -13,6 +13,7 @@ const FALLBACK_PROVIDERS = {
   qwen: { label: "通义千问 · 百炼", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus" },
   ollama: { label: "Ollama 本地", baseUrl: "http://localhost:11434/v1", model: "qwen2.5", noKey: true },
   workbuddy: { label: "WorkBuddy（本机账号）", baseUrl: "", model: "WorkBuddy 内置模型", noKey: true, queue: true },
+  doubao: { label: "豆包（本机豆包账号）", baseUrl: "", model: "豆包默认模型", noKey: true },
   custom: { label: "自定义", baseUrl: "", model: "" },
 };
 
@@ -474,8 +475,21 @@ function updateStep(el, d) {
   const out = el.querySelector(".cb-step-output");
   out.classList.remove("empty");
   if (d.status === "error") { status.textContent = "失败"; out.innerHTML = "<b style='color:var(--red,#f85149)'>" + esc(d.error || "未知错误") + "</b>"; }
-  else { status.textContent = `完成 · ${(d.ms / 1000).toFixed(1)}s${d.mock ? " · 演示" : ""}`; out.innerHTML = renderMd(d.output || "（无输出）"); }
+  else {
+    status.textContent = `完成 · ${(d.ms / 1000).toFixed(1)}s${d.mock ? " · 演示" : ""}`;
+    out.innerHTML = renderMd(d.output || "（无输出）");
+    attachCollapse(out, d.output || ""); // 长产出默认折叠，过程区只留每步要点，全文点开再看
+  }
   $("#stream").scrollTop = $("#stream").scrollHeight;
+}
+/* 长产出默认折叠为约 8 行，提供「展开全文 / 收起」 */
+function attachCollapse(out, text) {
+  if (String(text || "").length < 420) return;
+  out.classList.add("clamp");
+  const btn = document.createElement("button");
+  btn.type = "button"; btn.className = "cb-step-more"; btn.textContent = `展开全文（${String(text).length} 字）`;
+  btn.addEventListener("click", () => { const open = out.classList.toggle("open"); btn.textContent = open ? "收起" : `展开全文（${String(text).length} 字）`; });
+  out.after(btn);
 }
 function showLanding(d) {
   const ok = !!d.applied;
@@ -499,6 +513,7 @@ function renderMd(text) {
   let s = String(text || "");
   s = s.replace(/<<<EXEC>>>?[\s\S]*?(?:<<<END>>>|<\/EXEC>>>)/g, (m) => { const n = (m.match(/"path"/g) || []).length; return `【落地指令块：${n} 条文件变更，结果见下方落地状态】`; });
   s = s.replace(/<<<VERDICT>>>\s*PASS\s*<<<END>>>/g, "【验收结论：通过】").replace(/<<<VERDICT>>>\s*FAIL\s*<<<END>>>/g, "【验收结论：未通过】");
+  s = s.replace(/<<<NOEXEC>>>([\s\S]*?)<<<END>>>/g, "【经核查无需改动文件】$1");
   const blocks = [];
   s = s.replace(/```[a-zA-Z]*\n?([\s\S]*?)```/g, (m, c) => { blocks.push("<pre>" + esc(c) + "</pre>"); return "\u0000" + (blocks.length - 1) + "\u0000"; });
   // 行内：粗体 / 斜体 / 代码；成对匹配后残留的单个标记与指令块尖括号一律清除，不让原始符号外露
