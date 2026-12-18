@@ -78,7 +78,19 @@
 
 排障日志：`data/watchdog.log`（看护与服务的启停记录）、`data/watchdog.pid`（看护进程号）。
 
-> 常驻服务只保证进程持续可用。若要让局域网以外的设备访问，仍需按上文完成防火墙/安全组放行。
+### 防火墙放行（已在本机配置）
+
+本机已创建三条 Windows 防火墙规则（全部配置文件、已启用）：
+
+| 规则名 | 方向 | 内容 |
+|---|---|---|
+| `AIWorkbench-In-TCP-8003` | 入站 | 放行 TCP 8003，允许远程访问 |
+| `AIWorkbench-Out-Node` | 出站 | 放行 `runtime/node.exe` 的对外连接（调用模型 API） |
+| `AIWorkbench-Out-TCP-8003` | 出站 | 放行 8003 端口出站 |
+
+回滚：配置备份在 `data/backups/firewall_*\firewall-before.wfw`，执行 `netsh advfirewall import <备份路径>` 即可恢复。
+
+> 常驻服务 + 防火墙放行只解决本机层面的可达性。若要从**公网**访问，`223.99.19.23` 是 NAT 出口地址，仍需在路由器/网关做端口映射把公网 8003 转到 `192.168.123.200:8003`；局域网内设备现在可直接访问。
 
 ## 核心能力：AI 协同工作台（`collab.html`）
 
