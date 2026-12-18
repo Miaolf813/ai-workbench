@@ -38,6 +38,8 @@ function agentBroadcast(userId, task) {
   for (const res of set) { try { res.write(payload); n++; } catch (e) {} }
   return n;
 }
+/* 某用户当前在线的执行节点数（长连接数），用于派单时判断执行节点是否在线 */
+function agentOnlineCount(userId) { return agentStreams.get(userId)?.size || 0; }
 
 /* 供应商预设 */
 const PROVIDERS = {
@@ -114,6 +116,8 @@ function mockOutput(agent, phase, task, extra = "") {
   const t = String(task || "").replace(/\s+/g, " ").slice(0, 46);
   const tail = extra ? `\n补充上下文：${String(extra).replace(/\s+/g, " ").slice(0, 90)}…` : "";
   const lib = {
+    "派发": `【${name} · 派发】已拆解任务「${t}」：① 明确要改的对象与范围；② 给出达标标准；③ 列出验收要点。执行节点请按以上指令执行并回传产出。${tail}`,
+    "验收": `【${name} · 验收】逐条核对执行产出：范围一致、标准达标、验收要点全部覆盖。\n<<<VERDICT>>>PASS<<<END>>>`,
     "主笔": `【${name} · 初稿】围绕「${t}」，我给出结构化初稿：\n1. 明确目标与边界，先界定问题范围；\n2. 拆解为可执行的关键步骤；\n3. 给出可验证的交付物与验收标准。${tail}`,
     "评审": `【${name} · 评审】已审阅初稿。优点：层次清晰、可执行。改进建议：\n- 补充数据/事实支撑；\n- 明确步骤优先级与依赖；\n- 增加一条风险与应对。${tail}`,
     "修订": `【${name} · 修订】采纳评审意见，在初稿基础上补充了数据支撑、优先级排序与风险应对，形成修订稿。${tail}`,
@@ -127,6 +131,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function systemPromptFor(phase, agent) {
   const base = `你是协同工作流中的一名 AI 成员，代号「${agent?.name || "AI"}」，当前角色为「${phase}」。请用中文输出，内容务实、结构化、可直接被下一位成员使用。`;
   const map = {
+    "派发": "你的任务是分析任务并拆解成给执行节点的明确工作指令：要改什么、达成什么标准、验收要点。直接输出工作指令本身。",
+    "验收": "你的任务是逐条核对执行产出是否满足原始任务与派发指令，指出不达标项。最后一行必须且只能输出 <<<VERDICT>>>PASS<<<END>>> 或 <<<VERDICT>>>FAIL<<<END>>>。",
     "主笔": "你的任务是产出高质量初稿，覆盖目标、步骤与交付物。",
     "评审": "你的任务是严格评审，指出具体优点与可操作的改进建议，不要重写全文。",
     "修订": "你的任务是依据评审意见修订并输出完整终稿。",
@@ -148,8 +154,40 @@ function enrichTask(task, files) {
   return `${task}\n\n--- 用户提供的附件（${files.length} 个）---\n${lines.join("\n\n")}`;
 }
 
+/* ---------- 落地指令约定（执行节点在产出中按下述格式给出结构化变更，平台提取后经执行器安全落盘） ---------- */
+const EXEC_BLOCK_RE = /<<<EXEC>>>?\s*([\s\S]*?)\s*(?:<<<END>>>|<\/EXEC>>>)/g;
+const VERDICT_RE = /<<<VERDICT>>>\s*(PASS|FAIL)\s*<<<END>>>/;
+function landingGuide() {
+  return [
+    "【落地指令约定】若本次任务需要改动运维平台（D:\\NEOPS_v11.5_Pro）的文件，除了文字说明，还必须在产出末尾给出结构化变更指令块，平台会自动备份后落盘：",
+    "<<<EXEC>>>",
+    "[{\"path\":\"docs/相对平台根的路径.md\",\"op\":\"write|append|replace\",\"content\":\"全文或追加内容\",\"find\":\"replace 时要被替换的原文\",\"replacement\":\"replace 时的替换内容\"}]",
+    "<<<END>>>",
+    "要求：path 相对平台根目录，只能落在 center/docs/dashboard/finance/guardian/deploy/mobile/assets/scripts/tools 目录；一个指令块内可放多条操作；指令块外不要出现 <<<END>>> 字样；不需要改文件则不要输出该指令块。",
+  ].join("\n");
+}
+/* 从协同各步产出与终稿中提取全部落地指令块（兼容代码围栏），合并为操作数组 */
+function collectExecOps(texts) {
+  const ops = [], blocks = [];
+  for (const text of texts) {
+    EXEC_BLOCK_RE.lastIndex = 0;
+    let m;
+    while ((m = EXEC_BLOCK_RE.exec(String(text || "")))) {
+      const body = m[1].replace(/^[ \t]*```[a-zA-Z]*\s*\n/, "").replace(/\n[ \t]*```\s*$/, "").trim();
+      if (blocks.includes(body)) continue;
+      blocks.push(body);
+      try {
+        const parsed = JSON.parse(body);
+        if (Array.isArray(parsed)) ops.push(...parsed); else ops.push(parsed);
+      } catch (e) { ops.push({ __invalid: true, error: "落地指令 JSON 解析失败：" + e.message, snippet: body.slice(0, 200) }); }
+    }
+  }
+  return ops;
+}
+
 /* ---------- 协同编排 ---------- */
-async function runCollab(payload, emit, userId) {
+async function runCollab(payload, emit, user) {
+  const userId = user.id;
   const { mode = "parallel", task = "", agents = [], options = {} } = payload || {};
   const useMock = !!payload.mock;
   const temperature = options.temperature ?? 0.7;
@@ -194,22 +232,27 @@ async function runCollab(payload, emit, userId) {
         ].join("\n");
         const created = store.createTask(userId, {
           title: `[协同·${agent.name}] ${phase}`,
-          task: `${modelCfg}\n\n${systemPromptFor(phase, agent)}\n\n---\n\n${String(inputText)}`,
+          task: `${modelCfg}\n\n${systemPromptFor(phase, agent)}\n\n---\n\n${String(inputText)}${payload.landing ? "\n\n" + landingGuide() : ""}`,
           attachments: (payload.attachmentIds || []).slice(0, 8),
+          model: agent.customModel || agent.model || "Hy4 flash",
+          tier: agent.tier || "均衡",
         });
         const pushed = agentBroadcast(userId, store.getTask(userId, created.id));
-        emit("queue_wait", { i: idx, agentId: agent.id, agentName: agent.name, taskId: created.id, phase, pushed });
+        const online = agentOnlineCount(userId);
+        emit("queue_wait", { i: idx, agentId: agent.id, agentName: agent.name, taskId: created.id, phase, pushed, online });
         const timeoutMs = Math.max(30000, Math.min(300000, Number(options.queueTimeout) || 120000));
         const deadline = Date.now() + timeoutMs;
         let task = null;
         while (Date.now() < deadline) {
-          await sleep(1500);
+          await sleep(1000);
           task = store.getTask(userId, created.id);
           if (task && (task.status === "done" || task.status === "failed")) break;
         }
         if (!task || task.status === "pending" || task.status === "running") {
           status = "error";
-          error = `已发布任务给 WorkBuddy（任务号 ${created.id}），但 ${Math.round(timeoutMs / 1000)} 秒内未收到回写。请在「集成中心」用你已登录的 WorkBuddy 领取并执行该任务。`;
+          error = (online || task && task.status === "running")
+            ? `已派单给执行节点 ${agent.name}（任务号 ${created.id}），但 ${Math.round(timeoutMs / 1000)} 秒内未回写结果。可到「集成中心」查看任务状态。`
+            : `执行节点离线：任务 ${created.id} 已入队，但当前没有属于本账号的 WorkBuddy 执行节点在线领取（内置执行节点绑定管理员账号）。任务会保留 30 分钟，节点上线后自动执行；长期离线请到「集成中心」查看节点状态。`;
           output = "";
         } else if (task.status === "failed") {
           status = "error"; error = task.error || "WorkBuddy 执行失败"; output = task.result || "";
@@ -274,28 +317,58 @@ async function runCollab(payload, emit, userId) {
     }
     const recs = await Promise.all(chosen.map((ag) => step(ag, "执行", `依据调度决策执行任务：\n${fullTask}\n\n调度说明：${decision}`, true)));
     final = `**调度决策**：${decision}\n\n` + recs.map((r) => `### ${r.agentName}\n${r.output}`).join("\n\n---\n\n");
+  } else if (mode === "dispatch") {
+    // 派发·执行·验收：第 1 个为调度/验收 AI（如 DeepSeek），其余为执行节点（如 WorkBuddy）
+    const chief = a(0), workers = agents.slice(1).length ? agents.slice(1) : agents;
+    const plan = await step(chief, "派发", `原始任务：${fullTask}\n\n请把该任务拆解成给执行节点的明确工作指令：要改什么、达成什么标准、验收要点。直接输出工作指令本身。`);
+    const planText = plan.status === "done" ? plan.output : "";
+    const recs = await Promise.all(workers.map((w) => step(w, "执行", `原始任务：${fullTask}\n\n调度派发的工作指令：\n${planText}\n\n（调度环节提示：${plan.error || "无"}）`, true)));
+    const doneOut = recs.filter((r) => r.status === "done").map((r) => `[${r.agentName} 的执行产出]\n${r.output}`).join("\n\n");
+    const failedOut = recs.filter((r) => r.status === "error").map((r) => `[${r.agentName}] 执行失败：${r.error}`).join("\n");
+    // 落地预检（不写盘）：把执行节点给出的变更指令交给执行器校验，结果作为事实材料供验收核对
+    let preNote = "（本次未开启落地，或执行产出未包含落地指令）";
+    if (!useMock && payload.landing && user.role === "admin") {
+      const ops = collectExecOps(recs.filter((r) => r.status === "done").map((r) => r.output));
+      const bad = ops.find((o) => !o || typeof o !== "object" || o.__invalid || !o.path);
+      if (bad) preNote = "落地预检未通过：" + (bad.error || "落地指令缺少 path") + "（必须判 FAIL）";
+      else if (ops.length) {
+        try {
+          const list = executor.preview(ops).map((p) => ({ path: p.path, op: p.op, existed: p.existed, beforeBytes: p.beforeBytes, afterBytes: p.afterBytes, changed: p.changed, afterText: p._after.toString("utf8").slice(0, 6000) }));
+          preNote = `平台执行器预检通过，验收 PASS 后将自动落盘（改前自动备份、可回滚），将产生以下 ${list.length} 项文件变更：\n${JSON.stringify(list, null, 2)}`;
+        } catch (e) { preNote = "落地预检未通过：" + e.message + "（必须判 FAIL）"; }
+      } else preNote = "执行产出未包含落地指令块（<<<EXEC>>>…<<<END>>>），不会有任何文件变更。";
+    }
+    emit("landing_precheck", { note: String(preNote).slice(0, 300) });
+    const verdict = await step(chief, "验收", `原始任务：${fullTask}\n\n派发指令：\n${planText}\n\n执行产出：\n${doneOut || "（执行节点无产出）"}\n${failedOut}\n\n${preNote}\n\n请逐条核对执行产出与上述预检结果是否满足原始任务与派发指令。执行失败、无产出或预检未通过必须判 FAIL。文件变更以预检给出的变更后内容为准（无需执行节点另行写盘回执）。最后一行必须且只能输出 <<<VERDICT>>>PASS<<<END>>> 或 <<<VERDICT>>>FAIL<<<END>>>。`);
+    final = `**派发指令（${chief.name}）**\n${planText}\n\n` + recs.map((r) => `### ${r.agentName} 执行\n${r.output || "（失败：" + r.error + "）"}`).join("\n\n") + `\n\n**验收结论（${chief.name}）**\n${verdict.output || "（验收失败：" + verdict.error + "）"}`;
   } else {
     throw new Error("未知协同模式: " + mode);
   }
   // 落地执行：从协同产出中提取结构化变更指令并应用到 NEOPS 平台真实文件
   let landing = null;
   if (!useMock && payload.landing) {
-    landing = applyLanding(final, userId, task);
+    landing = applyLanding({ steps, final, mode, userId, taskDesc: task, role: user.role });
     if (landing) emit("landing", landing);
   }
   emit("done", { mode, task, mock: useMock, steps, final, stepCount: steps.length, attachments: files.map((f) => f.name), landing });
 }
 
-/* 从协同产出中提取 <<<EXEC>...</EXEC> 的 JSON 指令块并落地 */
-function applyLanding(finalText, userId, taskDesc) {
-  const m = /<<<EXEC>\s*([\s\S]*?)\s*<\/EXEC>>>/.exec(String(finalText || ""));
-  if (!m) return { applied: false, reason: "协同产出中未找到落地指令块" };
-  let ops;
-  try { ops = JSON.parse(m[1]); } catch (e) { return { applied: false, reason: "落地指令 JSON 解析失败：" + e.message }; }
-  if (!Array.isArray(ops) || !ops.length) return { applied: false, reason: "落地指令为空" };
+/* 提取各步产出与终稿中的 <<<EXEC>>>…<<<END>>> 指令块并落地；派发模式下验收结论必须为 PASS */
+function applyLanding({ steps, final, mode, userId, taskDesc, role }) {
+  if (role !== "admin") return { applied: false, reason: "仅管理员账号可把协同结果落地到运维平台" };
+  if (mode === "dispatch") {
+    const v = steps.filter((s) => s.phase === "验收").pop();
+    const m = v ? VERDICT_RE.exec(String(v.output || "")) : null;
+    if (!m) return { applied: false, reason: "验收环节未给出明确结论（需 <<<VERDICT>>>PASS/FAIL<<<END>>>），未落地" };
+    if (m[1] !== "PASS") return { applied: false, reason: "验收未通过，已拦截落地" };
+  }
+  const ops = collectExecOps([...steps.map((s) => s.output), final]);
+  if (!ops.length) return { applied: false, reason: "协同产出中未找到落地指令块（<<<EXEC>>>…<<<END>>>）" };
+  const bad = ops.find((o) => !o || typeof o !== "object" || o.__invalid || !o.path);
+  if (bad) return { applied: false, reason: bad.error || "落地指令缺少 path" };
   try {
     const job = executor.apply(null, ops, { by: "collab", userId, note: String(taskDesc).slice(0, 200) });
-    return { applied: job.status === "applied", job, changes: job.changes.map((c) => ({ path: c.path, op: c.op })) };
+    return { applied: job.status === "applied", job, changes: job.changes.map((c) => ({ path: c.path, op: c.op })), reason: job.status === "applied" ? "" : job.error };
   } catch (e) {
     return { applied: false, reason: e.message };
   }
@@ -391,14 +464,20 @@ const server = http.createServer(wrap(async (req, res) => {
     res.write(`event: ready\ndata: ${JSON.stringify({ ok: true, user: uid })}\n\n`);
     const unsub = agentSubscribe(uid, res);
     const hb = setInterval(() => { try { res.write(": ping\n\n"); } catch (e) {} }, 20000);
-    // 连接建立后，若有遗留 pending 任务也立即推送
-    const pending = store.listTasks(uid).find((t) => t.status === "pending");
-    if (pending) { const full = store.getTask(uid, pending.id); if (full) res.write(`event: task\ndata: ${JSON.stringify({ task: full })}\n\n`); }
+    // 连接建立后，若有遗留 pending 任务也立即逐条推送（节点按任务号定向领取）
+    for (const pending of store.listTasks(uid).filter((t) => t.status === "pending").reverse()) {
+      const full = store.getTask(uid, pending.id); if (full) res.write(`event: task\ndata: ${JSON.stringify({ task: full })}\n\n`);
+    }
     req.on("close", () => { clearInterval(hb); unsub(); });
     return;
   }
+  if (urlPath === "/api/agent/status" && method === "GET") {
+    return sendJson(res, 200, { ok: true, online: agentOnlineCount(uid), pending: store.listTasks(uid).filter((t) => t.status === "pending").length });
+  }
   if (urlPath === "/api/agent/pull" && method === "GET") {
-    const task = store.pullTask(uid, viaToken ? "bearer-agent" : "web");
+    const wanted = new URLSearchParams(qs).get("task") || "";
+    const task = store.pullTask(uid, viaToken ? "bearer-agent" : "web", wanted);
+    if (task && task.error) return sendJson(res, 409, { ok: false, error: task.error, status: task.status });
     return sendJson(res, 200, { ok: true, task });
   }
   const mResult = /^\/api\/agent\/tasks\/([A-Za-z0-9_]+)\/result$/.exec(urlPath);
@@ -501,7 +580,11 @@ const server = http.createServer(wrap(async (req, res) => {
   if (urlPath === "/api/chat" && method === "POST") {
     const body = await readBody(req);
     const ag = body.agent || body;
-    ag.apiKey = store.getSecret(uid, ag.provider);
+    const p = PROVIDERS[ag.provider] || {};
+    ag.baseUrl = ag.baseUrl || p.baseUrl || "";
+    ag.model = ag.model || p.model || "";
+    if (p.queue) return sendJson(res, 400, { ok: false, error: "WorkBuddy 执行节点不支持直调，请在「协同工作」中派单执行" });
+    ag.apiKey = p.noKey ? "" : store.getSecret(uid, ag.provider);
     return sendJson(res, 200, { ok: true, output: await callModel(ag, body.messages || [{ role: "user", content: body.task || "" }], body.options || {}) });
   }
 
@@ -511,7 +594,7 @@ const server = http.createServer(wrap(async (req, res) => {
     res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", "Connection": "keep-alive", "X-Accel-Buffering": "no" });
     const emit = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     emit("start", { mode: body.mode, agents: (body.agents || []).map((x) => x.name), mock: !!body.mock });
-    try { await runCollab(body, emit, uid); emit("finished", { ok: true }); }
+    try { await runCollab(body, emit, user); emit("finished", { ok: true }); }
     catch (e) { emit("error", { message: e.message || String(e) }); }
     return res.end();
   }
@@ -519,7 +602,23 @@ const server = http.createServer(wrap(async (req, res) => {
   serveStatic(req, res, urlPath);
 }));
 
+/* 内置执行节点（wb-worker.js）用的服务令牌：首次启动自动生成并绑定管理员，令牌只落本机 data/worker_token */
+function ensureWorkerToken() {
+  const file = path.join(ROOT, "data", "worker_token");
+  try {
+    if (fs.existsSync(file)) {
+      const t = fs.readFileSync(file, "utf8").trim();
+      if (store.userByToken(t)) return;
+    }
+    const admin = auth.firstUserByRole("admin");
+    if (!admin) return;
+    fs.writeFileSync(file, store.createToken(admin.id, "内置执行节点 wb-worker"), { encoding: "utf8", mode: 0o600 });
+    console.log("已为内置执行节点生成服务令牌：" + file);
+  } catch (e) { console.error("执行节点令牌生成失败：", e.message); }
+}
+
 server.listen(PORT, HOST, () => {
+  ensureWorkerToken();
   console.log(`AI 协同工作台已启动: http://localhost:${PORT}`);
   console.log(`远程访问: http://<本机IP>:${PORT}`);
 });

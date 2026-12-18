@@ -13,6 +13,8 @@ const PORT = Number(process.env.WB_PORT || 8003);
 const LOG = path.join(DIR, "data", "watchdog.log");
 const PID_FILE = path.join(DIR, "data", "watchdog.pid");
 const SERVER = path.join(DIR, "server.js");
+const WORKER = path.join(DIR, "wb-worker.js");
+const WORKER_PID_FILE = path.join(DIR, "data", "worker.pid");
 const INTERVAL = 5000;
 
 function log(msg) {
@@ -58,7 +60,28 @@ function startServer() {
   log(`拉起服务 PID=${child.pid}`);
 }
 
+/* 执行节点（WorkBuddy 无人值守收单执行）与网关一样常驻：掉线即拉起 */
+function startWorker() {
+  const out = fs.openSync(LOG, "a");
+  const child = spawn(process.execPath, [WORKER], {
+    cwd: DIR,
+    detached: true,
+    windowsHide: true,
+    stdio: ["ignore", out, out],
+    env: { ...process.env, PORT: String(PORT) },
+  });
+  child.unref();
+  log(`拉起执行节点 PID=${child.pid}`);
+}
+function workerAlive() {
+  try {
+    const pid = Number(fs.readFileSync(WORKER_PID_FILE, "utf8").trim());
+    return !!pid && pidAlive(pid);
+  } catch (e) { return false; }
+}
+
 function tick() {
+  if (!workerAlive()) { log("执行节点不在运行，准备拉起"); startWorker(); }
   portOpen((open) => { if (!open) { log("探测端口不通，准备拉起"); startServer(); } });
 }
 
