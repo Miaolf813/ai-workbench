@@ -59,7 +59,7 @@ function findCli() {
 }
 
 /* ---------- 调用引擎（无头模式） ---------- */
-function runCli({ prompt, model, effort }) {
+function runCli({ prompt, model, effort, attachDir }) {
   const cli = findCli();
   if (!cli) return Promise.resolve({ ok: false, error: "未找到 WorkBuddy 内置引擎（C:\\Program Files\\WorkBuddy\\versions\\*\\resources\\app.asar.unpacked\\cli\\bin\\codebuddy）" });
   const args = [
@@ -71,6 +71,7 @@ function runCli({ prompt, model, effort }) {
     "--no-session-persistence",
     "--tools", "Read,Grep,Glob",
     "--add-dir", PLATFORM_DIR,
+    ...(attachDir ? ["--add-dir", attachDir] : []),
     "-y",
   ];
   return new Promise((resolve) => {
@@ -130,6 +131,23 @@ async function runTask(id) {
   if (!pulled.ok || !pulled.data || !pulled.data.task) { log(`[${id}] 未领取到任务：${pulled.data ? pulled.data.error : "HTTP " + pulled.status}`); return; }
   const t = pulled.data.task;
   log(`[${id}] 已领取 · ${t.title} · 模型=${t.model || "auto"} · 档位=${t.tier || "均衡"}`);
+  // 附件落盘并把本机路径交给引擎（截图等图片由引擎用 Read 工具直接查看）
+  let prompt = t.task, attachDir = null;
+  try {
+    const imgs = (t.files || []).filter((f) => f.dataUrl);
+    if (imgs.length) {
+      attachDir = path.join(DIR, "data", "worker_cwd", "attachments", id);
+      fs.mkdirSync(attachDir, { recursive: true });
+      const lines = [];
+      for (const f of imgs) {
+        const ext = (f.mime.split("/")[1] || "png").replace("jpeg", "jpg");
+        const fp = path.join(attachDir, String(f.name || f.id).replace(/[\\/:*?"<>|]/g, "_").replace(/\.[^.]*$/, "") + "." + ext);
+        fs.writeFileSync(fp, Buffer.from(f.dataUrl.split(",")[1], "base64"));
+        lines.push(`- ${f.name}（${f.mime}，${Math.round(f.size / 1024)} KB）：${fp}`);
+      }
+      prompt += `\n\n--- 任务附件（${imgs.length} 个，已保存到本机，必须先用 Read 工具逐个查看图片内容再作答）---\n${lines.join("\n")}`;
+    }
+  } catch (e) { log(`[${id}] 附件落盘失败：${e.message}`); }
   let r;
   if (backend() === "echo") {
     const ph = /验收/.test(t.title) ? "验收" : /派发/.test(t.title) ? "派发" : "执行";
@@ -137,7 +155,7 @@ async function runTask(id) {
     else if (ph === "派发") r = { ok: true, result: "【执行节点 · 自测派发】工作指令：在运维平台 docs 目录新建 ai_workbench_验收探针.md，两行内容：标题「# AI 工作平台落地链路验收」与说明「本文件由协同工作流经落地执行器自动写入」。验收要点：路径、文件名、两行内容逐字一致、无附带改动。" };
     else r = { ok: true, result: `【执行节点 · 自测回写】已收到任务「${t.title}」，收单/领取/回写链路正常。按要求在 docs 目录新建验收文件：\n<<<EXEC>>>\n[{\"path\":\"docs/ai_workbench_验收探针.md\",\"op\":\"write\",\"content\":\"# AI 工作平台落地链路验收\\n本文件由协同工作流经落地执行器自动写入\\n\"}]\n<<<END>>>` };
   } else {
-    r = await runCli({ prompt: t.task, model: t.model, effort: TIER_TO_EFFORT[t.tier] || "medium" });
+    r = await runCli({ prompt, model: t.model, effort: TIER_TO_EFFORT[t.tier] || "medium", attachDir });
   }
   if (r.ok) log(`[${id}] 执行完成 · 回写 ${r.result.length} 字`);
   else log(`[${id}] 执行失败 · ${r.error}`);

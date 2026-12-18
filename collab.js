@@ -370,6 +370,7 @@ async function run() {
   $("#resultActions").hidden = true;
   $("#finalCard").hidden = true;
   $("#stream").innerHTML = "";
+  $("#resultBanner")?.remove();
   $("#resultSubtitle").textContent = `模式：${modeLabel(mode)} · 参与 AI：${agents.length} 个 · 附件：${attachments.length} 个 · 正在协同…`;
 
   const missing = agents.filter((a) => !mock && !PROVIDERS[a.provider]?.noKey && !secretStatus[a.provider]?.configured);
@@ -472,8 +473,8 @@ function updateStep(el, d) {
   const status = el.querySelector(".cb-step-status");
   const out = el.querySelector(".cb-step-output");
   out.classList.remove("empty");
-  if (d.status === "error") { status.textContent = "失败"; out.textContent = "调用失败：" + (d.error || "未知错误"); }
-  else { status.textContent = `完成 · ${(d.ms / 1000).toFixed(1)}s${d.mock ? " · 演示" : ""}`; out.textContent = d.output || "（无输出）"; }
+  if (d.status === "error") { status.textContent = "失败"; out.innerHTML = "<b style='color:var(--red,#f85149)'>" + esc(d.error || "未知错误") + "</b>"; }
+  else { status.textContent = `完成 · ${(d.ms / 1000).toFixed(1)}s${d.mock ? " · 演示" : ""}`; out.innerHTML = renderMd(d.output || "（无输出）"); }
   $("#stream").scrollTop = $("#stream").scrollHeight;
 }
 function showLanding(d) {
@@ -493,10 +494,50 @@ function showLanding(d) {
   $("#stream").appendChild(div);
 }
 
+/* 把模型产出渲染成可读内容：指令块换成中文标签，再做轻量 Markdown 排版 */
+function renderMd(text) {
+  let s = String(text || "");
+  s = s.replace(/<<<EXEC>>>?[\s\S]*?(?:<<<END>>>|<\/EXEC>>>)/g, (m) => { const n = (m.match(/"path"/g) || []).length; return `【落地指令块：${n} 条文件变更，结果见下方落地状态】`; });
+  s = s.replace(/<<<VERDICT>>>\s*PASS\s*<<<END>>>/g, "【验收结论：通过】").replace(/<<<VERDICT>>>\s*FAIL\s*<<<END>>>/g, "【验收结论：未通过】");
+  const blocks = [];
+  s = s.replace(/```[a-zA-Z]*\n?([\s\S]*?)```/g, (m, c) => { blocks.push("<pre>" + esc(c) + "</pre>"); return "\u0000" + (blocks.length - 1) + "\u0000"; });
+  const lines = esc(s).split("\n").map((l) => {
+    let t = l.trim();
+    if (!t) return "";
+    if (/^\u0000\d+\u0000$/.test(t)) return t;
+    t = t.replace(/^#{1,4}\s+(.*)$/, "<h4>$1</h4>").replace(/^[-*]\s+/, "•　").replace(/^\d+[.、)]\s+/, (m) => "<b>" + m.trim() + "</b> ");
+    t = t.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>");
+    return "<p>" + t + "</p>";
+  }).join("\n");
+  return lines.replace(/\u0000(\d+)\u0000/g, (m, i) => blocks[i]);
+}
+function showBanner(kind, html) {
+  $("#resultBanner")?.remove();
+  const div = document.createElement("div");
+  div.id = "resultBanner";
+  div.className = "cb-banner " + kind;
+  div.innerHTML = html;
+  const stream = $("#stream");
+  stream.insertBefore(div, stream.firstChild);
+}
 function showFinal(d) {
   finalText = d.final || "";
+  const execFailed = (d.steps || []).filter((x) => x.phase === "执行" && x.status === "error");
+  const notLogin = execFailed.find((x) => /未登录/.test(x.error || ""));
+  const landed = d.landing && d.landing.applied;
+  if (notLogin) {
+    showBanner("fail", `<strong>本轮未执行：WorkBuddy 执行节点还没登录账号</strong><span>只需做一次：双击运行 <code>C:\\Users\\Administrator\\WorkBuddy\\2026-12-18-00-43-21\\ai-workbench\\login-worker.cmd</code>，输入 <code>/login</code> 完成登录。登录后同样的任务直接重发即可。</span>`);
+  } else if (execFailed.length) {
+    showBanner("fail", `<strong>执行环节失败</strong><span>${esc(execFailed[0].error || "未知错误")}</span>`);
+  } else if (landed) {
+    showBanner("ok", `<strong>执行完成并已落地到运维平台</strong><span>${d.landing.changes.map((c) => `<code>${esc(c.path)}</code>`).join(" ")}</span>`);
+  } else if (d.landing && d.landing.reason) {
+    showBanner("warn", `<strong>执行完成，未改动运维平台文件</strong><span>${esc(d.landing.reason)}</span>`);
+  } else {
+    showBanner("ok", `<strong>执行完成</strong>`);
+  }
   $("#finalCard").hidden = false;
-  $("#finalBody").textContent = finalText;
+  $("#finalBody").innerHTML = renderMd(finalText);
   $("#finalMeta").textContent = `${d.stepCount} 个协同步骤 · ${d.mock ? "演示数据" : "真实调用"}`;
   $("#resultActions").hidden = false;
   $("#finalCard").scrollIntoView({ behavior: "smooth", block: "nearest" });
