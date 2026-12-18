@@ -37,6 +37,15 @@ async function init() {
 
   document.documentElement.setAttribute("data-theme", localStorage.getItem("cb-theme") || "dark");
 
+  // 工作空间上下文（来自主工作台 URL 参数）
+  const wsParams = new URLSearchParams(location.search);
+  const wsName = wsParams.get("name");
+  window.currentWorkspace = { id: wsParams.get("ws") || "", name: wsName || "" };
+  if (wsName) {
+    const badge = $("#cbWsBadge");
+    if (badge) { badge.hidden = false; $("#cbWsName").textContent = wsName; }
+  }
+
   if (online) {
     await Promise.all([loadSecrets(), loadFiles(), checkOllama()]);
   }
@@ -266,8 +275,12 @@ function toast(msg) {
 
 /* ---------- 运行协同 ---------- */
 async function run() {
-  const task = $("#taskInput").value.trim();
+  let task = $("#taskInput").value.trim();
   if (!task) { toast("请先填写任务描述"); return; }
+  // 注入工作空间上下文：让各 AI 明确这是哪个业务空间的工作
+  if (window.currentWorkspace?.name) {
+    task = `【工作空间：${window.currentWorkspace.name}】\n${task}`;
+  }
   if (agents.length < 1) { toast("至少配置一个 AI"); return; }
   if (running) return;
   const mock = $("#mockToggle").checked;
