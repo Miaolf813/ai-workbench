@@ -56,9 +56,15 @@ function spawnDoubao(args, input, timeoutMs) {
   });
 }
 
-/* 登录二维码：同一时刻只允许一个登录流程；结果文案留给页面显示原因 */
-let loginProc = null, qrAt = 0, loginLast = "", loginBuf = "";
+/* 登录二维码：同一时刻只允许一个登录流程；结果文案留给页面显示原因
+ * 自动续码：二维码约 1 分钟过期。开启登录后若流程以过期/失败结束，自动重新发起并覆盖二维码文件，
+ * 直到登录成功或调用方取消，避免用户扫到过期码。 */
+let loginProc = null, qrAt = 0, loginLast = "", loginBuf = "", wantLogin = false, loginRetry = null, loginTries = 0;
+const LOGIN_MAX_TRIES = 30; // 自动续码上限：约 30 分钟后自动停止，避免无人扫码时无限占用豆包后台
 function startLogin() {
+  wantLogin = true;
+  if (loginProc) return;
+  loginTries += 1;
   loginProc = spawn(process.execPath, [RUN, "login", "--qr=png"], { cwd: path.join(DIR, "data", "doubao-cli"), windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
   qrAt = 0; loginBuf = "";
   const take = (d) => {
@@ -71,6 +77,13 @@ function startLogin() {
     loginLast = loginBuf.replace(/QR_IMAGE=.+\r?\n?/, "").trim().split(/\r?\n/).filter(Boolean).slice(-3).join("；").slice(-300);
     log(`登录流程结束 code=${code} 结果=${loginLast}`);
     loginProc = null; qrAt = 0; try { fs.unlinkSync(QR); } catch (e) {}
+    const ok = code === 0 && !/auth_unavailable|过期|login_required|error/i.test(loginLast);
+    if (ok) { wantLogin = false; return; }
+    if (wantLogin && loginTries >= LOGIN_MAX_TRIES) { wantLogin = false; log("自动续码已达上限，停止；需要时请重新点击生成登录二维码"); return; }
+    if (wantLogin) {
+      clearTimeout(loginRetry);
+      loginRetry = setTimeout(() => { if (wantLogin && !loginProc) { log("自动重新生成登录二维码"); try { startLogin(); } catch (e) { log("自动重试失败：" + e.message); } } }, 1200);
+    }
   });
 }
 async function status() {
@@ -102,7 +115,15 @@ async function handle(req, res) {
       for (let i = 0; i < 200 && !qrAt; i++) { await new Promise((r) => setTimeout(r, 250)); if (!loginProc) break; }
       return json(res, 200, qrAt ? { ok: true } : { ok: false, error: "二维码生成失败：" + loginBuf.slice(0, 200) + (loginLast ? "；" + loginLast : "") });
     }
+    if (body.cmd === "cancel-login") {
+      wantLogin = false; clearTimeout(loginRetry); loginTries = 0;
+      if (loginProc) { try { loginProc.kill(); } catch (e) {} }
+      return json(res, 200, { ok: true });
+    }
     if (body.cmd === "ask") {
+      // 先判登录态：未登录立即返回原因，不启动任务进程空等（否则会卡到超时）
+      const st = await status();
+      if (!st.loggedIn) return json(res, 200, { ok: false, error: st.pending ? "豆包正在等待手机扫码登录，登录完成后再执行" : "豆包未登录：请到「集成中心 → 豆包接入」生成登录二维码，用手机豆包扫码" });
       const model = String(body.model || "").trim();
       const args = ["-p", "-", "--output-format", "json", "--permission-mode", "ask_risky", "-C", WORK, ...(model && !/默认|内置/.test(model) ? ["--model", model] : [])];
       const r = await spawnDoubao(args, String(body.prompt || "").slice(0, 250000), Number(body.timeoutMs) || 240000);

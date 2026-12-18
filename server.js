@@ -402,11 +402,13 @@ async function runCollab(payload, emit, user) {
       decision = rec.output;
       chosen = pool.length > 1 ? pool.slice(0, Math.max(1, Math.ceil(pool.length / 2))) : pool;
     } else {
-      const names = pool.map((x, i) => `${i}:${x.name}`).join(", ");
-      const rec = await step(router, "调度", `任务：${fullTask}\n候选 AI：${names}\n只输出要选用的序号（逗号分隔），并简述理由。`);
+      // 执行节点（如 WorkBuddy，队列型）固定参与执行，不由调度 AI 取舍；调度 AI 只在其余 AI 中挑选补充
+      const fixed = pool.filter((x) => x.queue), pickable = pool.filter((x) => !x.queue);
+      const names = pickable.map((x, i) => `${i}:${x.name}`).join(", ");
+      const rec = await step(router, "调度", `任务：${fullTask}\n候选 AI：${names || "（无）"}\n只输出要选用的序号（逗号分隔），并简述理由。`);
       decision = rec.output;
-      const nums = (String(rec.output).match(/\d+/g) || []).map(Number).filter((n) => n >= 0 && n < pool.length);
-      if (nums.length) chosen = nums.map((n) => pool[n]);
+      const nums = (String(rec.output).match(/\d+/g) || []).map(Number).filter((n) => n >= 0 && n < pickable.length);
+      chosen = [...fixed, ...(nums.length ? nums.map((n) => pickable[n]) : pickable)];
     }
     const recs = await Promise.all(chosen.map((ag) => step(ag, "执行", `依据调度决策执行任务：\n${fullTask}\n\n调度说明：${decision}`, true)));
     final = `**调度决策**：${decision}\n\n` + recs.map((r) => `### ${r.agentName}\n${r.output}`).join("\n\n---\n\n");
@@ -704,6 +706,12 @@ const server = http.createServer(wrap(async (req, res) => {
     // 只有输出明确且不含「未登录 / 无法启动 / 缺失 / 错误」等标记才算已登录；空输出或异常一律按未登录处理
     const BAD = /login_required|auth_unavailable|internal_error|无法启动|缺失|无效|ENOENT|error/i;
     return sendJson(res, 200, { ok: true, installed: true, loggedIn: !!r.ok && !!all.trim() && !BAD.test(all), detail: String(all).trim().slice(0, 200), lastLogin: doubaoLoginLast });
+  }
+  if (urlPath === "/api/doubao/cancel-login" && method === "POST") {
+    if (user.role !== "admin") return sendJson(res, 403, { ok: false, error: "仅管理员可操作" });
+    await doubaoBridge("cancel-login", {}, 10000); // 停止豆包桥的自动续码
+    if (doubaoLoginProc) { try { doubaoLoginProc.kill(); } catch (e) {} }
+    return sendJson(res, 200, { ok: true });
   }
   if (urlPath === "/api/doubao/login-qr" && method === "POST") {
     if (user.role !== "admin") return sendJson(res, 403, { ok: false, error: "仅管理员可生成豆包登录二维码" });

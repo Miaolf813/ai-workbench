@@ -121,19 +121,26 @@ async function refreshDoubao() {
     if (doubaoTimer) { clearInterval(doubaoTimer); doubaoTimer = null; toast("豆包登录成功"); }
     return;
   }
-  el.textContent = (s.lastLogin ? "最近一次登录结果：" + s.lastLogin + " " : "") + "未登录：点击「生成登录二维码」，出现后立刻用手机豆包 App 扫码并在手机上确认（二维码约 1 分钟内有效，过期后重新点击生成）。";
+  el.textContent = (s.lastLogin ? "最近一次登录结果：" + s.lastLogin + " " : "") + "未登录：点击「生成登录二维码」，出现后立刻用手机豆包 App 扫码并在手机上确认。";
 }
+function doubaoStop() {
+  if (doubaoTimer) { clearInterval(doubaoTimer); doubaoTimer = null; }
+  $("#doubaoQrBox").hidden = true;
+  fetch("/api/doubao/cancel-login", { method: "POST", keepalive: true }).catch(() => {}); // 告诉服务端停止自动换码
+}
+$("#doubaoQrStop").addEventListener("click", () => { doubaoStop(); $("#doubaoStatus").textContent = "已停止自动换码。需要登录时再点击「重新生成二维码」。"; });
+window.addEventListener("pagehide", doubaoStop); // 离开页面即停止，避免后台无人扫码时一直换码占用豆包
 $("#doubaoQrBtn").addEventListener("click", async () => {
-  const btn = $("#doubaoQrBtn"); btn.disabled = true; btn.textContent = "正在生成（约 10～20 秒）…";  const d = await api("/api/doubao/login-qr", { method: "POST" });
+  const btn = $("#doubaoQrBtn"); btn.disabled = true; btn.textContent = "正在生成（约 1 秒）…";
+  const d = await api("/api/doubao/login-qr", { method: "POST" });
   btn.disabled = false; btn.textContent = "重新生成二维码";
   if (!d.ok) return toast(d.error || "二维码生成失败");
   if (!d.pending) { $("#doubaoQrBox").hidden = false; $("#doubaoQrImg").src = "/api/doubao/qr?t=" + Date.now(); }
   if (doubaoTimer) clearInterval(doubaoTimer);
   doubaoTimer = setInterval(async () => {
     const s = await doubaoStatus();
-    if (s.loggedIn) { refreshDoubao(); return; }
-    // 二维码已过期（文件被清除）：图片加载失败即提示重新生成
-    const img = new Image(); img.onload = () => {}; img.onerror = () => { if (doubaoTimer) { clearInterval(doubaoTimer); doubaoTimer = null; $("#doubaoQrBox").hidden = true; $("#doubaoStatus").textContent = "二维码已过期，请重新点击「重新生成二维码」，出现后立刻扫码。"; } };
-    img.src = "/api/doubao/qr?probe=" + Date.now();
-  }, 5000);
+    if (s.loggedIn) { doubaoStop(); refreshDoubao(); return; }
+    // 二维码过期后服务端会自动换成新码：持续刷新显示的图片即可，无需用户重复点击
+    if (!$("#doubaoQrBox").hidden) $("#doubaoQrImg").src = "/api/doubao/qr?t=" + Date.now();
+  }, 4000);
 });
