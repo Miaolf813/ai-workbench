@@ -5,7 +5,7 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 
 const AGENT_COLORS = ["#5b8cff", "#a06bff", "#22c55e", "#ffb020", "#e879a6", "#00c4cc"];
-const ROLE_LABEL = { "主笔": "主笔", "评审": "评审", "修订": "修订", "综合": "综合", "调度": "调度", "执行": "执行" };
+const ROLE_LABEL = { "派发": "派发", "主笔": "主笔", "评审": "评审", "修订": "修订", "综合": "综合", "调度": "调度", "执行": "执行", "验收": "验收" };
 const FALLBACK_PROVIDERS = {
   volcengine: { label: "豆包 · 火山方舟", baseUrl: "https://ark.cn-beijing.volces.com/api/v3", model: "doubao-seed-1-6-250615" },
   deepseek: { label: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
@@ -32,7 +32,7 @@ const WB_TIERS = [
 ];
 
 let PROVIDERS = {};
-let mode = "parallel";
+let mode = "dispatch";
 let agents = [];
 let attachments = [];      // 已上传并归属当前用户的文件
 let secretStatus = {};     // 各服务商密钥托管状态
@@ -68,16 +68,29 @@ async function init() {
   }
 
   if (online) {
-    await Promise.all([loadSecrets(), loadFiles(), checkOllama()]);
+    await Promise.all([loadSecrets(), loadFiles(), checkOllama(), refreshNodeStatus()]);
+    setInterval(refreshNodeStatus, 10000); // 仅刷新执行节点在线徽标（任务收发走实时推送，不轮询）
   }
 
+  // 默认配置 = 平台主控的标准分工：DeepSeek 派发与验收，WorkBuddy 执行节点执行
   agents = [
-    mkAgent("豆包", "volcengine", "创意与内容", 0),
-    mkAgent("DeepSeek", "deepseek", "逻辑与分析", 1),
-    mkAgent("Kimi", "moonshot", "综合与校验", 2),
+    mkAgent("DeepSeek", "deepseek", "派发·验收", 1),
+    mkAgent("WorkBuddy", "workbuddy", "执行节点", 2),
   ];
+  if (agents[1]) agents[1].tier = "均衡";
   renderAgents();
   bindEvents();
+}
+
+/* 执行节点在线状态（在线数 = 实时长连接数） */
+async function refreshNodeStatus() {
+  const el = $("#nodeBadge");
+  if (!el) return;
+  try {
+    const d = await (await fetch("/api/agent/status")).json();
+    el.innerHTML = `<span class="dot"></span>执行节点：${d.online ? `在线 ${d.online}` : "离线"}${d.pending ? ` · 待执行 ${d.pending}` : ""}`;
+    el.classList.toggle("offline", !d.online);
+  } catch (e) { el.classList.add("offline"); }
 }
 
 async function loadSecrets() {
@@ -99,7 +112,7 @@ async function checkOllama() {
 
 function mkAgent(name, provider, role, idx) {
   const p = PROVIDERS[provider] || {};
-  return { id: "ag_" + Math.random().toString(36).slice(2, 8), name, provider, role, baseUrl: p.baseUrl || "", model: p.model || "", color: AGENT_COLORS[idx % AGENT_COLORS.length] };
+  return { id: "ag_" + Math.random().toString(36).slice(2, 8), name, provider, role, baseUrl: p.baseUrl || "", model: p.queue ? "Hy4 flash" : (p.model || ""), color: AGENT_COLORS[idx % AGENT_COLORS.length] };
 }
 
 /* ---------- 参与 AI 渲染 ---------- */
@@ -147,7 +160,7 @@ function renderAgents(focusId) {
           `}
           <div class="cb-field full key-field">
             <label class="${st?.configured || p.queue ? "ok" : ""}">${keyLabel}</label>
-            ${p.queue ? `<div class="wb-queue-hint">点「开始协同」后，平台把任务派给 WorkBuddy 执行节点；后台自动化会拉取并执行，结果自动回写到这里。需在「集成中心」生成一次服务令牌。</div>` : ""}
+            ${p.queue ? `<div class="wb-queue-hint">平台派单后由后台执行节点（wb-worker）实时领取，调用本机 WorkBuddy 账号的模型执行并自动回写；结果自动进入下一位 AI 验收。顶部徽标显示执行节点在线状态。</div>` : ""}
             ${p.noKey ? "" : `<div class="key-row">
               <input data-f="newKey" type="password" autocomplete="off" placeholder="${st?.configured ? "输入新密钥可替换（回车保存）" : "粘贴 API Key，回车保存到服务器"}" />
               <button type="button" data-act="saveKey" title="保存到服务器">保存</button>
@@ -204,6 +217,7 @@ function bindEvents() {
     mode = b.dataset.mode;
     $$(".cb-mode").forEach((x) => x.classList.toggle("active", x === b));
     $("#agentHint").textContent = {
+      dispatch: "派发·执行·验收：第 1 个 AI 负责派发与验收，其余 AI 执行；验收通过才落地到运维平台。",
       parallel: "并行/众包模式建议 2-4 个；各自独立作答。",
       ensemble: "众包模式：所有 AI 先作答，最后一个作为「综合」角色汇总。",
       pipeline: "流水接力：按上方顺序依次执行，A 的产出交给 B 继续完善。",
@@ -365,7 +379,7 @@ async function run() {
     mode, task, mock,
     landing: $("#landingToggle")?.checked || false,
     attachmentIds: attachments.map((f) => f.id),
-    agents: agents.map((a) => ({ id: a.id, name: a.name, role: a.role, provider: a.provider, baseUrl: a.baseUrl, model: a.model })),
+    agents: agents.map((a) => ({ id: a.id, name: a.name, role: a.role, provider: a.provider, baseUrl: a.baseUrl, model: a.model, tier: a.tier || "均衡", customModel: a.customModel || "" })),
     options: { temperature: parseFloat($("#tempRange").value), rounds: parseInt($("#roundsRange").value, 10), vision: $("#visionToggle").checked },
   };
 
@@ -396,7 +410,7 @@ async function run() {
   }
 }
 
-function modeLabel(m) { return ({ parallel: "并行独立", ensemble: "众包综合", pipeline: "流水接力", review: "主笔评审", router: "智能调度" })[m] || m; }
+function modeLabel(m) { return ({ dispatch: "派发·执行·验收", parallel: "并行独立", ensemble: "众包综合", pipeline: "流水接力", review: "主笔评审", router: "智能调度" })[m] || m; }
 
 function handleSSE(chunk, stepEls) {
   let event = "message", data = "";
@@ -408,7 +422,8 @@ function handleSSE(chunk, stepEls) {
   let d; try { d = JSON.parse(data); } catch (e) { return; }
   if (event === "start") appendSystemNote(`引擎启动 · ${modeLabel(d.mode)} 模式 · ${d.mock ? "演示数据" : "真实模型调用（密钥由服务器注入）"}`);
   else if (event === "attachments") appendAttachments(d.files);
-  else if (event === "queue_wait") appendSystemNote(`已派单给 ${d.agentName}（${d.phase}）· 任务号 ${d.taskId}，等待执行节点回写…`);
+  else if (event === "queue_wait") appendSystemNote(`已派单给 ${d.agentName}（${ROLE_LABEL[d.phase] || d.phase}）· 任务号 ${d.taskId}，${d.online ? "执行节点在线，等待领取回写…" : "⚠️ 执行节点离线，任务已入队，节点上线后自动执行"}`);
+  else if (event === "landing_precheck") appendSystemNote(`落地预检：${d.note}`);
   else if (event === "step_start") stepEls[d.i] = appendStep(d);
   else if (event === "step_done") updateStep(stepEls[d.i], d);
   else if (event === "landing") showLanding(d);

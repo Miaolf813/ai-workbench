@@ -23,14 +23,14 @@
       <section class="ig-main">
         <div class="ig-head">
           <h1>把 WorkBuddy 接成协同平台的执行节点</h1>
-          <p>工作台把任务放进队列；WorkBuddy 用服务令牌领取任务、执行后把结果写回。全过程用令牌鉴权，不使用你的登录密码。</p>
+          <p>工作台把任务放进队列并实时推送；后台执行节点（wb-worker）用内置令牌领取任务、调用本机 WorkBuddy 执行后把结果写回。全过程用令牌鉴权，不使用你的登录密码。</p>
         </div>
 
         <div class="ig-steps">
-          <div class="ig-step"><b>1</b><div><strong>生成服务令牌</strong><span>令牌只在生成时显示一次，等同于该账号的执行权限，请勿外传。</span></div></div>
-          <div class="ig-step"><b>2</b><div><strong>发布任务</strong><span>右侧写好任务、勾选附件后发布，进入待领取状态。</span></div></div>
-          <div class="ig-step"><b>3</b><div><strong>WorkBuddy 领取并执行</strong><span>把下方指令交给 WorkBuddy（对话粘贴或设为定时自动化）。</span></div></div>
-          <div class="ig-step"><b>4</b><div><strong>结果写回平台</strong><span>任务状态变为「已完成」，结果在右侧查看，可继续交给多个模型评审。</span></div></div>
+          <div class="ig-step"><b>1</b><div><strong>发布任务</strong><span>在「协同工作」派单，或右侧直接发布，任务实时推送给在线执行节点。</span></div></div>
+          <div class="ig-step"><b>2</b><div><strong>执行节点实时领取并执行</strong><span>后台守护 wb-worker 常驻收单，调用本机 WorkBuddy 账号执行，无需人工粘贴指令或定时轮询。</span></div></div>
+          <div class="ig-step"><b>3</b><div><strong>结果写回平台</strong><span>任务状态变为「已完成」，结果自动进入下一位 AI 验收，验收通过后落地到运维平台。</span></div></div>
+          <div class="ig-step"><b>4</b><div><strong>服务令牌（可选）</strong><span>仅当你要在另一台机器上另接执行节点时才需要；本机内置节点已自动配好令牌。</span></div></div>
         </div>
 
         <div class="ig-card">
@@ -48,8 +48,8 @@
         </div>
 
         <div class="ig-card">
-          <div class="ig-card-head"><h2>交给 WorkBuddy 的指令</h2><button class="ig-btn ghost" id="copyPrompt" type="button">复制指令</button></div>
-          <p class="ig-tip">粘贴到 WorkBuddy 对话即可执行一次；要让它定时自动领取，在同一段指令基础上新建一个定时自动化。</p>
+          <div class="ig-card-head"><h2>手工执行指令（备用）</h2><button class="ig-btn ghost" id="copyPrompt" type="button">复制指令</button></div>
+          <p class="ig-tip">后台执行节点在线时无需使用。仅当节点离线、要临时在 WorkBuddy 对话里手工处理一个任务时，复制下方指令粘贴执行一次。</p>
           <pre class="ig-prompt" id="promptText"></pre>
         </div>
 
@@ -57,7 +57,7 @@
           <div class="ig-card-head"><h2>关于豆包与 WorkBuddy 的接入方式</h2></div>
           <dl>
             <dt>豆包</dt><dd>豆包应用本身不提供可供第三方程序调用的接口，所以协同里的「豆包」节点接的是火山方舟上的豆包模型接口，用同一套账号开通即可。</dd>
-            <dt>WorkBuddy</dt><dd>WorkBuddy 是能操作本机文件的桌面 Agent，不是模型接口。它适合作为<b>执行节点</b>：领取任务、处理本地文件、回写结果（本页流程）。</dd>
+            <dt>WorkBuddy</dt><dd>WorkBuddy 桌面版自带命令行引擎。后台执行节点（wb-worker）调用该引擎、用你本机已登录的账号执行，相当于平台直接调用 WorkBuddy 干活。</dd>
             <dt>模型节点</dt><dd>协同中的推理节点统一走各模型的开放接口；由服务器托管密钥并在调用时注入。</dd>
           </dl>
         </div>

@@ -168,6 +168,11 @@ function publicUserById(id) {
   const user = loadUsers().find((u) => u.id === id);
   return user ? publicUser(user) : null;
 }
+/* 按角色取首个账号（内置执行节点绑定管理员用） */
+function firstUserByRole(role) {
+  const user = loadUsers().find((u) => u.role === role);
+  return user ? publicUser(user) : null;
+}
 function changePassword(userId, oldPassword, newPassword) {
   const users = loadUsers();
   const user = users.find((u) => u.id === userId);
@@ -185,5 +190,5 @@ ensureAdmin();
 module.exports = {
   COOKIE_NAME, parseCookies, sessionCookie, clearCookie,
   rateLimited, recordFail, clearFails,
-  register, login, currentUser, publicUserById, destroySession, changePassword,
+  register, login, currentUser, publicUserById, firstUserByRole, destroySession, changePassword,
 };

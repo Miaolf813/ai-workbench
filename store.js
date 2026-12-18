@@ -235,10 +235,32 @@ function secretStatus(userId, providers) {
 }
 
 /* ====================== 任务队列（外部 Agent 如 WorkBuddy 领取执行） ====================== */
-function createTask(userId, { title, task, attachments = [], source = "web" }) {
+// 队列时效：pending 无人领取 / running 节点领取后失联，超过 TTL 即判超时，防止僵尸任务阻塞后续派单
+const TASK_PENDING_TTL_MS = 30 * 60 * 1000;
+const TASK_RUNNING_TTL_MS = 30 * 60 * 1000;
+const MAX_TASK_CHARS = 60000;
+function loadTasks() {
   const all = readJson(TASKS_FILE, []);
+  const now = Date.now(); let expired = 0;
+  for (const t of all) {
+    const isStalePending = t.status === "pending" && now - Date.parse(t.createdAt) > TASK_PENDING_TTL_MS;
+    const isStaleRunning = t.status === "running" && now - Date.parse(t.startedAt || t.createdAt) > TASK_RUNNING_TTL_MS;
+    if (isStalePending || isStaleRunning) {
+      t.status = "failed";
+      t.error = isStalePending
+        ? "任务超时：30 分钟内无执行节点领取（执行节点离线）"
+        : "任务超时：执行节点领取后 30 分钟内未回写结果";
+      t.finishedAt = new Date().toISOString(); expired++;
+    }
+  }
+  if (expired) writeJson(TASKS_FILE, all);
+  return all;
+}
+function createTask(userId, { title, task, attachments = [], source = "web", model = "", tier = "" }) {
+  const all = loadTasks();
   const t = {
-    id: uid("t"), userId, title: String(title || "").slice(0, 120), task: String(task || "").slice(0, 12000),
+    id: uid("t"), userId, title: String(title || "").slice(0, 120), task: String(task || "").slice(0, MAX_TASK_CHARS),
+    model: String(model || "").slice(0, 60), tier: String(tier || "").slice(0, 20),
     attachmentIds: attachments.slice(0, MAX_FILES_PER_REQUEST).map((a) => (typeof a === "string" ? a : a.id)),
     status: "pending", result: "", error: "", worker: "", createdAt: new Date().toISOString(), startedAt: "", finishedAt: "",
   };
@@ -246,24 +268,32 @@ function createTask(userId, { title, task, attachments = [], source = "web" }) {
   return publicTask(t);
 }
 function publicTask(t) {
-  return { id: t.id, title: t.title, task: t.task, attachments: t.attachmentIds, status: t.status, result: t.result, error: t.error, worker: t.worker, createdAt: t.createdAt, finishedAt: t.finishedAt };
+  return { id: t.id, title: t.title, task: t.task, model: t.model, tier: t.tier, attachments: t.attachmentIds, status: t.status, result: t.result, error: t.error, worker: t.worker, createdAt: t.createdAt, finishedAt: t.finishedAt };
 }
-function listTasks(userId) { return readJson(TASKS_FILE, []).filter((t) => t.userId === userId).slice(-50).reverse().map(publicTask); }
+function listTasks(userId) { return loadTasks().filter((t) => t.userId === userId).slice(-50).reverse().map(publicTask); }
 function getTask(userId, id) {
-  const t = readJson(TASKS_FILE, []).find((x) => x.id === id && x.userId === userId);
+  const t = loadTasks().find((x) => x.id === id && x.userId === userId);
   return t ? publicTask(t) : null;
 }
-function pullTask(userId, worker) {
-  const all = readJson(TASKS_FILE, []);
-  const t = all.find((x) => x.userId === userId && x.status === "pending");
-  if (!t) return null;
+/* 领取任务：指定 taskId 时只领该任务（与实时推送配套，避免领到别的积压单）；不指定则取最早的 pending */
+function pullTask(userId, worker, taskId) {
+  const all = loadTasks();
+  let t;
+  if (taskId) {
+    t = all.find((x) => x.id === taskId && x.userId === userId);
+    if (!t) return { error: "任务不存在：" + taskId };
+    if (t.status !== "pending") return { error: "任务不可领取（当前状态 " + t.status + "）：" + taskId, status: t.status };
+  } else {
+    t = all.find((x) => x.userId === userId && x.status === "pending");
+    if (!t) return null;
+  }
   t.status = "running"; t.worker = worker; t.startedAt = new Date().toISOString();
   writeJson(TASKS_FILE, all);
   const files = filesForPrompt(userId, t.attachmentIds);
   return { ...publicTask(t), files };
 }
 function finishTask(userId, id, { ok = true, result = "", error = "" }) {
-  const all = readJson(TASKS_FILE, []);
+  const all = loadTasks();
   const t = all.find((x) => x.id === id && x.userId === userId);
   if (!t) return { ok: false, error: "任务不存在" };
   if (t.status === "done") return { ok: false, error: "任务已完成，不可重复提交" };
@@ -302,7 +332,7 @@ function revokeToken(userId, idPrefix) {
 }
 
 module.exports = {
-  MAX_FILE_BYTES, MAX_FILES_PER_REQUEST,
+  MAX_FILE_BYTES, MAX_FILES_PER_REQUEST, TASK_PENDING_TTL_MS, MAX_TASK_CHARS,
   parseMultipart, saveUpload, findFile, readFileBuffer, deleteFile, listFiles, filesForPrompt,
   setSecret, deleteSecret, getSecret, secretStatus, mask, envKey,
   createTask, listTasks, getTask, pullTask, finishTask,
