@@ -119,6 +119,10 @@ function renderAgents(focusId) {
           <span class="cb-agent-color" style="background:${ag.color}"></span>
           <span class="cb-agent-title">AI ${i + 1}</span>
           <span class="cb-agent-role">${esc(ag.role || "成员")}</span>
+          <span class="cb-agent-order" title="排列顺序：第1个为调度/主笔，其余为执行">
+            <button class="cb-order-btn" data-act="moveUp" ${i === 0 ? "disabled" : ""} title="上移">↑</button>
+            <button class="cb-order-btn" data-act="moveDown" ${i === agents.length - 1 ? "disabled" : ""} title="下移">↓</button>
+          </span>
           <button class="cb-agent-del" data-act="del" title="移除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
         </div>
         <div class="cb-agent-grid">
@@ -243,6 +247,15 @@ function bindEvents() {
     const card = e.target.closest(".cb-agent"); if (!card) return;
     const act = e.target.closest("[data-act]")?.dataset.act;
     if (act === "del") { agents = agents.filter((a) => a.id !== card.dataset.id); renderAgents(); }
+    else if (act === "moveUp" || act === "moveDown") {
+      const idx = agents.findIndex((a) => a.id === card.dataset.id);
+      const swap = idx + (act === "moveUp" ? -1 : 1);
+      if (idx >= 0 && swap >= 0 && swap < agents.length) {
+        [agents[idx], agents[swap]] = [agents[swap], agents[idx]];
+        renderAgents();
+        toast("已调整顺序：第 1 个为调度/主笔，其余为执行");
+      }
+    }
     else if (e.target.closest(".wb-tier")) {
       const tier = e.target.closest(".wb-tier").dataset.tier;
       const ag = agents.find((a) => a.id === card.dataset.id);
