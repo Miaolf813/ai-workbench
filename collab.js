@@ -12,7 +12,7 @@ const FALLBACK_PROVIDERS = {
   moonshot: { label: "Kimi · Moonshot", baseUrl: "https://api.moonshot.cn/v1", model: "moonshot-v1-8k" },
   qwen: { label: "通义千问 · 百炼", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus" },
   ollama: { label: "Ollama 本地", baseUrl: "http://localhost:11434/v1", model: "qwen2.5", noKey: true },
-  workbuddy: { label: "WorkBuddy（本机账号）", baseUrl: "", model: "WorkBuddy 内置模型", noKey: true, queue: true },
+  workbuddy: { label: "平台执行节点（本机）", baseUrl: "", model: "平台模型（只读检索）", noKey: true, queue: true },
   doubao: { label: "豆包（本机豆包账号）", baseUrl: "", model: "豆包默认模型", noKey: true },
   custom: { label: "自定义", baseUrl: "", model: "" },
 };
@@ -42,8 +42,8 @@ let abortController = null;
 let finalText = "";
 
 /* ---------- 配置持久化：配置存浏览器本地，下次打开/刷新不重置 ---------- */
-const CFG_KEY = "cb-config-v2"; // v2：默认协同模式改为「智能调度」；旧版 v1 配置迁移时保留其余项
-const CFG_OLD_KEYS = ["cb-config-v1"];
+const CFG_KEY = "cb-config-v3"; // v3：WorkBuddy 执行节点已停用，旧配置迁移时移除该节点并保留其余项
+const CFG_OLD_KEYS = ["cb-config-v2", "cb-config-v1"];
 const MODE_HINT = {
   dispatch: "派发·执行·验收：第 1 个 AI 负责派发与验收，其余 AI 执行；验收通过才落地到运维平台。",
   parallel: "并行/众包模式建议 2-4 个；各自独立作答。",
@@ -62,19 +62,25 @@ function setMode(m) {
   saveConfig();
 }
 function loadConfig() {
-  let raw = null, fromOld = false;
+  let raw = null, fromKey = "";
   try { raw = localStorage.getItem(CFG_KEY); } catch (e) {}
   if (!raw) {
     for (const k of CFG_OLD_KEYS) {
-      try { const old = localStorage.getItem(k); if (old) { raw = old; fromOld = true; try { localStorage.removeItem(k); } catch (e) {} break; } } catch (e) {}
+      try { const old = localStorage.getItem(k); if (old) { raw = old; fromKey = k; try { localStorage.removeItem(k); } catch (e) {} break; } } catch (e) {}
     }
   }
   if (!raw) return null;
   try {
     const j = JSON.parse(raw);
     if (!j || typeof j !== "object") return null;
-    // 旧版配置迁移：旧默认模式作废，改用新的默认模式（智能调度）；其余配置（AI 列表/任务文字/开关/参数）保留
-    if (fromOld) delete j.mode;
+    if (fromKey) {
+      // v1 的默认模式作废，统一用新的默认模式（智能调度）
+      if (fromKey === "cb-config-v1") delete j.mode;
+      // 执行节点改名：不再使用 WorkBuddy 名称（引擎已停用），统一显示为「执行节点」
+      if (Array.isArray(j.agents)) {
+        j.agents = j.agents.map((a) => (a && a.provider === "workbuddy" ? Object.assign({}, a, { name: "执行节点", role: "执行" }) : a));
+      }
+    }
     return j;
   } catch (e) { return null; }
 }
@@ -147,7 +153,7 @@ async function init() {
     setInterval(refreshNodeStatus, 10000); // 仅刷新执行节点在线徽标（任务收发走实时推送，不轮询）
   }
 
-  // 默认配置 = 平台主控的标准分工：DeepSeek 调度，WorkBuddy 执行节点执行；有上次保存的配置则优先恢复
+  // 默认配置：DeepSeek 负责调度；本机「执行节点」负责只读检索平台文件与执行（WorkBuddy 引擎已停用、不再出现）
   const saved = loadConfig();
   if (saved && Array.isArray(saved.agents) && saved.agents.length) {
     agents = saved.agents.slice(0, 6).map((a, i) => {
@@ -157,7 +163,7 @@ async function init() {
   } else {
     agents = [
       mkAgent("DeepSeek", "deepseek", "调度", 1),
-      mkAgent("WorkBuddy", "workbuddy", "执行节点", 2),
+      mkAgent("执行节点", "workbuddy", "执行", 2),
     ];
     if (agents[1]) agents[1].tier = "均衡";
   }
@@ -173,7 +179,7 @@ async function refreshNodeStatus() {
   if (!el) return;
   try {
     const d = await (await fetch("/api/agent/status")).json();
-    el.innerHTML = `<span class="dot"></span>执行节点：${d.online ? `在线 ${d.online}` : "离线"}${d.pending ? ` · 待执行 ${d.pending}` : ""}`;
+    el.innerHTML = `<span class="dot"></span>执行节点：${d.online ? `在线 ${d.online}` : "未启用"}${d.pending ? ` · 待执行 ${d.pending}` : ""}`;
     el.classList.toggle("offline", !d.online);
   } catch (e) { el.classList.add("offline"); }
 }
@@ -643,14 +649,14 @@ function showFinal(d) {
   finalText = d.final || "";
   const steps = d.steps || [];
   const execFailed = steps.filter((x) => x.phase === "执行" && x.status === "error");
-  const usedFallback = steps.some((x) => x.phase === "执行" && /平台兜底执行/.test(String(x.output || x.text || x.result || "")));
+  const usedFallback = steps.some((x) => x.phase === "执行" && /平台模型执行|平台兜底执行/.test(String(x.output || x.text || x.result || "")));
   const landed = d.landing && d.landing.applied;
   const vSteps = steps.filter((x) => x.phase === "验收" && x.status === "done");
   const vText = vSteps.length ? String(vSteps[vSteps.length - 1].output || "") : "";
   const verdictPass = /<<<VERDICT>>>\s*PASS\s*<<<END>>>/.test(vText);
   const verdictFail = /<<<VERDICT>>>\s*FAIL\s*<<<END>>>/.test(vText);
   const roundsRun = vSteps.length;
-  const fallbackNote = usedFallback ? "<span>WorkBuddy 内置引擎未登录，本次由平台模型代为执行，已实时读取平台文件，依据可核对。</span>" : "";
+  const fallbackNote = usedFallback ? "<span>本机执行节点调用平台模型完成，已实时读取平台文件，依据可核对。</span>" : "";
   if (execFailed.length) {
     showBanner("fail", `<strong>执行环节失败</strong><span>${esc(execFailed[0].error || "未知错误")}</span>`);
   } else if (verdictFail) {

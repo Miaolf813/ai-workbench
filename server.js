@@ -53,7 +53,7 @@ const PROVIDERS = {
   openai:     { label: "OpenAI",          baseUrl: "https://api.openai.com/v1",               model: "gpt-4o-mini",           keyHint: "sk-...",          doc: "https://platform.openai.com" },
   openrouter: { label: "OpenRouter",      baseUrl: "https://openrouter.ai/api/v1",            model: "openai/gpt-4o-mini",    keyHint: "sk-or-...",       doc: "https://openrouter.ai" },
   ollama:     { label: "Ollama 本地",     baseUrl: "http://localhost:11434/v1",                model: "qwen2.5",               keyHint: "无需 Key",        doc: "https://ollama.com", noKey: true },
-  workbuddy:  { label: "WorkBuddy（本机账号）", baseUrl: "",                                  model: "WorkBuddy 内置模型",     keyHint: "无需 Key · 用已登录账号", doc: "https://www.workbuddy.cn", noKey: true, queue: true },
+  workbuddy:  { label: "平台执行节点（本机）", baseUrl: "",                                  model: "平台模型（只读检索平台文件）",     keyHint: "无需 Key · 平台模型代执行", doc: "https://www.workbuddy.cn", noKey: true, queue: true },
   doubao:     { label: "豆包（本机豆包账号）", baseUrl: "",                                   model: "豆包默认模型",           keyHint: "无需 Key · 用已登录的豆包账号", doc: "https://www.npmjs.com/package/@bytedance/doubao-cli", noKey: true, cli: true },
   custom:     { label: "自定义 (OpenAI 兼容)", baseUrl: "",                                   model: "",                      keyHint: "自定义",          doc: "" },
 };
@@ -316,10 +316,10 @@ async function runCollab(payload, emit, user) {
         await sleep(320 + Math.floor(Math.random() * 380));
         output = mockOutput(agent, phase, task, inputText && inputText !== fullTask ? inputText : files.map((f) => f.name).join("、"));
       } else if (agent.queue) {
-        // WorkBuddy 执行节点：发布任务到队列，等待已登录的 WorkBuddy 领取并回写结果
+        // 平台执行节点：发布任务到队列，等待本机执行节点（wb-worker）领取并回写结果
         const modelCfg = [
-          `【执行节点】WorkBuddy（本机账号）`,
-          `【指定模型】${agent.customModel || agent.model || "Hy4 flash"}`,
+          `【执行节点】${agent.name || "平台执行节点"}（本机）`,
+          `【指定模型】${agent.customModel || agent.model || "平台模型"}`,
           `【推理档位】${agent.tier || "均衡"}`,
         ].join("\n");
         const created = store.createTask(userId, {
@@ -345,10 +345,10 @@ async function runCollab(payload, emit, user) {
           status = "error";
           error = (online || task && task.status === "running")
             ? `已派单给执行节点 ${agent.name}（任务号 ${created.id}），但 ${Math.round(timeoutMs / 1000)} 秒内未回写结果。可到「集成中心」查看任务状态。`
-            : `执行节点离线：任务 ${created.id} 已入队，但当前没有属于本账号的 WorkBuddy 执行节点在线领取（内置执行节点绑定管理员账号）。任务会保留 30 分钟，节点上线后自动执行；长期离线请到「集成中心」查看节点状态。`;
+            : `执行节点离线：任务 ${created.id} 已入队，但当前没有属于本账号的本机执行节点在线领取（执行节点绑定管理员账号）。任务会保留 30 分钟，节点上线后自动执行；长期离线请到「集成中心」查看节点状态。`;
           output = "";
         } else if (task.status === "failed") {
-          status = "error"; error = task.error || "WorkBuddy 执行失败"; output = task.result || "";
+          status = "error"; error = task.error || "执行节点执行失败"; output = task.result || "";
         } else {
           output = task.result || "";
         }
@@ -763,7 +763,7 @@ const server = http.createServer(wrap(async (req, res) => {
     const p = PROVIDERS[ag.provider] || {};
     ag.baseUrl = ag.baseUrl || p.baseUrl || "";
     ag.model = ag.model || p.model || "";
-    if (p.queue) return sendJson(res, 400, { ok: false, error: "WorkBuddy 执行节点不支持直调，请在「协同工作」中派单执行" });
+    if (p.queue) return sendJson(res, 400, { ok: false, error: "该执行节点不支持直调，请在「协同工作」中派单执行" });
     ag.apiKey = p.noKey ? "" : store.getSecret(uid, ag.provider);
     return sendJson(res, 200, { ok: true, output: await callModel(ag, body.messages || [{ role: "user", content: body.task || "" }], body.options || {}) });
   }

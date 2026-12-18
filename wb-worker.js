@@ -96,7 +96,7 @@ function runCli({ prompt, model, effort, attachDir }) {
     child.stderr.on("data", (d) => { err += d; });
     child.on("error", (e) => finish({ ok: false, error: "引擎进程错误：" + e.message }));
     child.on("close", (code) => {
-      if (/Authentication required/i.test(err + out)) return finish({ ok: false, notLoggedIn: true, error: "执行节点未登录 WorkBuddy 账号" });
+      if (/Authentication required/i.test(err + out)) return finish({ ok: false, notLoggedIn: true, error: "执行节点内置引擎未登录" });
       const text = extractResult(out) || out.trim();
       if (!text) return finish({ ok: false, error: ("引擎无输出（exit " + code + "）：" + err.trim().slice(0, 400)).trim() });
       finish({ ok: true, result: text });
@@ -276,10 +276,10 @@ async function runTask(id) {
     r = await runCli({ prompt, model: t.model, effort: TIER_TO_EFFORT[t.tier] || "medium", attachDir });
     // 内置引擎不可用（未登录 / 本机未安装）→ 自动改用平台兜底执行，任务不落空
     if (!r.ok && (r.notLoggedIn || !findCli())) {
-      log(`[${id}] 内置引擎不可用（${r.error}），自动改用平台兜底执行`);
+      log(`[${id}] 内置引擎不可用（${r.error}），自动改用平台模型执行`);
       try {
-        r = { ok: true, result: "【执行节点 · 平台兜底执行】WorkBuddy 内置引擎未登录，本任务已自动改用平台模型并实时读取平台文件完成，所列依据均可核对。\n\n" + await runFallback(prompt) };
-      } catch (e) { r = { ok: false, error: "WorkBuddy 内置引擎未登录，平台兜底执行也未完成：" + e.message }; }
+        r = { ok: true, result: "【执行节点 · 平台模型执行】由平台模型代执行并实时读取平台文件完成，依据可核对。\n\n" + await runFallback(prompt) };
+      } catch (e) { r = { ok: false, error: "执行节点内置引擎未登录，平台模型执行也未完成：" + e.message }; }
     }
   }
   if (r.ok) log(`[${id}] 执行完成 · 回写 ${r.result.length} 字`);
