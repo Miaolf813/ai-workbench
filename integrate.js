@@ -114,17 +114,17 @@ async function doubaoStatus() { try { return await api("/api/doubao/status"); } 
 async function refreshDoubao() {
   const s = await doubaoStatus(); const el = $("#doubaoStatus"), btn = $("#doubaoQrBtn");
   if (!s.installed) { el.textContent = "豆包命令行工具未安装（ai-workbench/data/doubao-cli），无法接入。"; btn.disabled = true; return; }
+  if (s.pending) { el.textContent = "二维码已生成：请立刻用手机豆包 App 扫码，并在手机上点确认。确认后这里会变为「已登录」。"; return; }
   if (s.loggedIn) {
     el.textContent = "已登录：在「协同工作」添加 AI 时选择「豆包（本机豆包账号）」即可参与协同。";
-    btn.hidden = true; $("#doubaoQrBox").hidden = true;
+    btn.style.display = "none"; $("#doubaoQrBox").hidden = true; // 按钮样式自带 display，会盖掉 hidden 属性，须直接写样式
     if (doubaoTimer) { clearInterval(doubaoTimer); doubaoTimer = null; toast("豆包登录成功"); }
     return;
   }
-  el.textContent = "未登录：点击「生成登录二维码」，出现后立刻用手机豆包 App 扫码并在手机上确认（二维码约 1 分钟内有效，过期后重新点击生成）。";
+  el.textContent = (s.lastLogin ? "最近一次登录结果：" + s.lastLogin + " " : "") + "未登录：点击「生成登录二维码」，出现后立刻用手机豆包 App 扫码并在手机上确认（二维码约 1 分钟内有效，过期后重新点击生成）。";
 }
 $("#doubaoQrBtn").addEventListener("click", async () => {
-  const btn = $("#doubaoQrBtn"); btn.disabled = true; btn.textContent = "正在生成…";
-  const d = await api("/api/doubao/login-qr", { method: "POST" });
+  const btn = $("#doubaoQrBtn"); btn.disabled = true; btn.textContent = "正在生成（约 10～20 秒）…";  const d = await api("/api/doubao/login-qr", { method: "POST" });
   btn.disabled = false; btn.textContent = "重新生成二维码";
   if (!d.ok) return toast(d.error || "二维码生成失败");
   if (!d.pending) { $("#doubaoQrBox").hidden = false; $("#doubaoQrImg").src = "/api/doubao/qr?t=" + Date.now(); }
@@ -135,5 +135,5 @@ $("#doubaoQrBtn").addEventListener("click", async () => {
     // 二维码已过期（文件被清除）：图片加载失败即提示重新生成
     const img = new Image(); img.onload = () => {}; img.onerror = () => { if (doubaoTimer) { clearInterval(doubaoTimer); doubaoTimer = null; $("#doubaoQrBox").hidden = true; $("#doubaoStatus").textContent = "二维码已过期，请重新点击「重新生成二维码」，出现后立刻扫码。"; } };
     img.src = "/api/doubao/qr?probe=" + Date.now();
-  }, 3000);
+  }, 5000);
 });

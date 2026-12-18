@@ -120,8 +120,24 @@ const DOUBAO_DIR = path.join(ROOT, "data", "doubao-cli");
 const DOUBAO_RUN = path.join(DOUBAO_DIR, "node_modules", "@bytedance", "doubao-cli", "scripts", "run.cjs");
 const DOUBAO_CWD = path.join(ROOT, "data", "doubao_cwd"); // 隔离工作区：豆包只在这个空目录内工作，不直接读写运维平台目录
 const DOUBAO_QR = path.join(ROOT, "data", "doubao-login-qr.png");
-let doubaoLoginProc = null, doubaoQrAt = 0;
+let doubaoLoginProc = null, doubaoQrAt = 0, doubaoLoginLast = ""; // doubaoLoginLast：最近一次登录流程结束时的结果文案（供页面显示原因）
 function doubaoInstalled() { try { return fs.existsSync(DOUBAO_RUN); } catch (e) { return false; } }
+/* 豆包桥（doubao-bridge.js）：以登录用户身份常驻的小进程。豆包的设备身份与登录态按 Windows 账户加密保存，SYSTEM 账户下
+ * 既读不到也不稳定（实测共享服务超时），所以网关优先把豆包调用交给桥；桥不在线时才回退为本地直接调用。 */
+const DOUBAO_BRIDGE_PORT = 8004;
+const DOUBAO_BRIDGE_TOKEN = path.join(ROOT, "data", "doubao_bridge_token");
+async function doubaoBridge(cmd, body, timeoutMs) {
+  let token = "";
+  try { token = fs.readFileSync(DOUBAO_BRIDGE_TOKEN, "utf8").trim(); } catch (e) { return null; }
+  if (!token) return null;
+  try {
+    const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    const resp = await fetch(`http://127.0.0.1:${DOUBAO_BRIDGE_PORT}/${cmd}`, { method: "POST", headers: { "content-type": "application/json", "x-bridge-token": token }, body: JSON.stringify(body || {}), signal: ctrl.signal });
+    clearTimeout(timer);
+    if (!resp.ok) return null;
+    return await resp.json();
+  } catch (e) { return null; }
+}
 /* 网关由开机计划任务以 SYSTEM 账户运行，其用户目录是 systemprofile，找不到按用户安装的豆包命令行运行时与登录态；
  * 这里把子进程的用户目录显式指向工作台所属用户的目录（工作台位于 C:\Users\<用户>\ 之下时自动识别，亦可用 WB_PROFILE_DIR 指定）。 */
 function doubaoEnv() {
@@ -176,7 +192,7 @@ async function callDoubao(agent, messages, opts = {}) {
   const model = String(agent.model || "").trim();
   // 隔离工作区 + 风险操作需确认：无人值守下无法确认，豆包只能读题作答，不能改文件或执行命令
   const args = ["-p", "-", "--output-format", "json", "--permission-mode", "ask_risky", "-C", DOUBAO_CWD, ...(model && !/默认|内置/.test(model) ? ["--model", model] : [])];
-  const r = await doubaoSpawn(args, prompt, opts.timeoutMs || 240000);
+  const r = (await doubaoBridge("ask", { prompt, model: args.includes("--model") ? args[args.indexOf("--model") + 1] : "" }, (opts.timeoutMs || 240000) + 15000)) || (await doubaoSpawn(args, prompt, opts.timeoutMs || 240000));
   if (!r.ok) throw new Error(r.error);
   const all = r.out + "\n" + r.err;
   if (/login_required/i.test(all)) throw new Error("豆包未登录：请到「集成中心 → 豆包接入」生成登录二维码，用手机豆包扫码");
@@ -679,23 +695,29 @@ const server = http.createServer(wrap(async (req, res) => {
   /* ===== 豆包接入：登录状态 / 登录二维码（仅管理员，二维码有效期约 1 分钟，过期后重新生成） ===== */
   if (urlPath === "/api/doubao/status" && method === "GET") {
     if (!doubaoInstalled()) return sendJson(res, 200, { ok: true, installed: false, loggedIn: false });
+    const viaBridge = await doubaoBridge("status", {}, 60000); // 桥在线时以桥（登录用户身份）的结果为准
+    if (viaBridge) return sendJson(res, 200, { ...viaBridge, bridge: true });
+    // 登录流程进行中（二维码已生成、等待手机扫码确认）不查询也不判定：此时的输出是中间态，不能当作已登录
+    if (doubaoLoginProc) return sendJson(res, 200, { ok: true, installed: true, loggedIn: false, pending: true, detail: "二维码已生成，等待手机扫码并确认" });
     const r = await doubaoSpawn(["auth", "status", "--verify"], "", 30000);
     const all = r.ok ? (r.out + "\n" + r.err) : (r.error || "");
     // 只有输出明确且不含「未登录 / 无法启动 / 缺失 / 错误」等标记才算已登录；空输出或异常一律按未登录处理
     const BAD = /login_required|auth_unavailable|internal_error|无法启动|缺失|无效|ENOENT|error/i;
-    return sendJson(res, 200, { ok: true, installed: true, loggedIn: !!r.ok && !!all.trim() && !BAD.test(all), detail: String(all).trim().slice(0, 200) });
+    return sendJson(res, 200, { ok: true, installed: true, loggedIn: !!r.ok && !!all.trim() && !BAD.test(all), detail: String(all).trim().slice(0, 200), lastLogin: doubaoLoginLast });
   }
   if (urlPath === "/api/doubao/login-qr" && method === "POST") {
     if (user.role !== "admin") return sendJson(res, 403, { ok: false, error: "仅管理员可生成豆包登录二维码" });
     if (!doubaoInstalled()) return sendJson(res, 400, { ok: false, error: "未安装豆包命令行工具" });
+    const viaBridge = await doubaoBridge("login", {}, 70000); // 桥在线时由桥以登录用户身份发起登录（登录态归登录用户所有）
+    if (viaBridge) return sendJson(res, 200, viaBridge.ok ? { ok: true } : viaBridge);
     if (doubaoLoginProc) return sendJson(res, 200, { ok: true, pending: true });
     const proc = spawn(process.execPath, [DOUBAO_RUN, "login", "--qr=png"], { cwd: DOUBAO_DIR, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: doubaoEnv() });
     doubaoLoginProc = proc; doubaoQrAt = 0; let buf = "";
     const take = (d) => { buf += d; const m = buf.match(/QR_IMAGE=(.+)/); if (m && !doubaoQrAt) { try { fs.copyFileSync(m[1].trim(), DOUBAO_QR); doubaoQrAt = Date.now(); } catch (e) {} } };
     proc.stdout.on("data", take); proc.stderr.on("data", take);
     proc.on("error", () => { doubaoLoginProc = null; });
-    proc.on("close", () => { doubaoLoginProc = null; doubaoQrAt = 0; try { fs.unlinkSync(DOUBAO_QR); } catch (e) {} });
-    for (let i = 0; i < 40 && !doubaoQrAt; i++) await new Promise((r) => setTimeout(r, 250));
+    proc.on("close", () => { doubaoLoginProc = null; doubaoQrAt = 0; doubaoLoginLast = buf.replace(/QR_IMAGE=.+\r?\n?/, "").trim().split(/\r?\n/).filter(Boolean).slice(-3).join("；").slice(-300); try { fs.unlinkSync(DOUBAO_QR); } catch (e) {} });
+    for (let i = 0; i < 200 && !doubaoQrAt; i++) await new Promise((r) => setTimeout(r, 250)); // 服务账户下冷启动较慢，最多等 50 秒
     return sendJson(res, 200, doubaoQrAt ? { ok: true } : { ok: false, error: "二维码生成失败：" + buf.slice(0, 200) });
   }
   if (urlPath === "/api/doubao/qr" && method === "GET") {

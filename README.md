@@ -35,6 +35,8 @@
 
 执行节点随 `watchdog.js` 一起常驻（开机自启，掉线 5 秒内自动拉起），日志在 `data/worker.log`，在线状态见协同页右上角「执行节点」徽标。
 
+**豆包接入（本机豆包账号）：** 通过豆包官方命令行工具（`@bytedance/doubao-cli`，装在 `data/doubao-cli`）。豆包的设备身份与登录态按 Windows 账户加密保存，而网关以 SYSTEM 账户运行，因此由 `doubao-bridge.js`（以登录用户身份常驻，本机 8004 端口，访问令牌 `data/doubao_bridge_token`）代为调用；计划任务 `AIWorkbench_DoubaoBridge` 登录时启动，`watchdog.js` 发现 8004 不通即拉起（实测 4 秒恢复）。登录：在「集成中心 → 豆包接入」点「生成登录二维码」，二维码约 1 分钟内有效，须立刻用手机豆包扫码并确认；登录结果与失败原因直接显示在卡片上。登录后在「协同工作」添加 AI 时选择「豆包（本机豆包账号）」，无需 API 密钥；豆包在隔离工作区 `data/doubao_cwd` 内只读作答，不直接读写运维平台目录。
+
 服务令牌只存哈希，只显示一次；内置执行节点的令牌由网关首次启动时自动生成（`data/worker_token`，绑定管理员）。在另一台机器另接节点时，用集成中心生成令牌，通过 `GET /api/agent/stream` 实时收单、`GET /api/agent/pull?task=<任务号>` 定向领取、`POST /api/agent/tasks/<id>/result` 回写结果。队列中 30 分钟无人领取或领取后未回写的任务自动判超时，不会阻塞后续派单。
 
 ## 远程登录访问（账号认证）

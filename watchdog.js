@@ -80,8 +80,29 @@ function workerAlive() {
   } catch (e) { return false; }
 }
 
+/* 豆包桥（以登录用户身份运行，代网关调用豆包）：不在线则通过计划任务以登录用户身份拉起；SYSTEM 账户不能直接拉起用户进程 */
+const BRIDGE_PORT = 8004;
+const BRIDGE_TASK = "AIWorkbench_DoubaoBridge";
+let bridgeLastRun = 0;
+function bridgeOpen(cb) {
+  const socket = net.connect(BRIDGE_PORT, "127.0.0.1");
+  let done = false;
+  const finish = (v) => { if (!done) { done = true; socket.destroy(); cb(v); } };
+  socket.once("connect", () => finish(true));
+  socket.once("error", () => finish(false));
+  socket.setTimeout(1500, () => finish(false));
+}
+function startBridge() {
+  if (Date.now() - bridgeLastRun < 30000) return; // 计划任务拉起有延迟，30 秒内不重复拉
+  bridgeLastRun = Date.now();
+  const child = spawn("schtasks", ["/run", "/tn", BRIDGE_TASK], { windowsHide: true, stdio: "ignore" });
+  child.on("error", () => {});
+  log("豆包桥不在线，已请求以登录用户身份拉起");
+}
+
 function tick() {
   if (!workerAlive()) { log("执行节点不在运行，准备拉起"); startWorker(); }
+  bridgeOpen((open) => { if (!open) startBridge(); });
   portOpen((open) => { if (!open) { log("探测端口不通，准备拉起"); startServer(); } });
 }
 
