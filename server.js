@@ -155,7 +155,7 @@ function enrichTask(task, files) {
 }
 
 /* ---------- 落地指令约定（执行节点在产出中按下述格式给出结构化变更，平台提取后经执行器安全落盘） ---------- */
-const EXEC_BLOCK_RE = /<<<EXEC>>>?\s*([\s\S]*?)\s*(?:<<<END>>>|<\/EXEC>>>)/g;
+const EXEC_BLOCK_RE = /<<<EXEC>{1,3}\s*([\s\S]*?)\s*(?:<<<END>>>|<\/EXEC>>>)/g;
 const VERDICT_RE = /<<<VERDICT>>>\s*(PASS|FAIL)\s*<<<END>>>/;
 function landingGuide() {
   return [
@@ -240,11 +240,12 @@ async function runCollab(payload, emit, user) {
         const pushed = agentBroadcast(userId, store.getTask(userId, created.id));
         const online = agentOnlineCount(userId);
         emit("queue_wait", { i: idx, agentId: agent.id, agentName: agent.name, taskId: created.id, phase, pushed, online });
-        const timeoutMs = Math.max(30000, Math.min(300000, Number(options.queueTimeout) || 120000));
+        const timeoutMs = Math.max(30000, Math.min(1800000, Number(options.queueTimeout) || 1560000)); // 默认 26 分钟，覆盖执行节点最长 25 分钟
         const deadline = Date.now() + timeoutMs;
         let task = null;
         while (Date.now() < deadline) {
           await sleep(1000);
+          if (Date.now() % 20000 < 1000) emit("keepalive", { t: Date.now() }); // 长等待期间保活
           task = store.getTask(userId, created.id);
           if (task && (task.status === "done" || task.status === "failed")) break;
         }
@@ -333,7 +334,7 @@ async function runCollab(payload, emit, user) {
       if (bad) preNote = "落地预检未通过：" + (bad.error || "落地指令缺少 path") + "（必须判 FAIL）";
       else if (ops.length) {
         try {
-          const list = executor.preview(ops).map((p) => ({ path: p.path, op: p.op, existed: p.existed, beforeBytes: p.beforeBytes, afterBytes: p.afterBytes, changed: p.changed, afterText: p._after.toString("utf8").slice(0, 6000) }));
+          const list = executor.preview(ops).map((p) => ({ path: p.path, op: p.op, existed: p.existed, beforeBytes: p.beforeBytes, afterBytes: p.afterBytes, changed: p.changed, afterText: Buffer.from(p._after, "base64").toString("utf8").slice(0, 6000) }));
           preNote = `平台执行器预检通过，验收 PASS 后将自动落盘（改前自动备份、可回滚），将产生以下 ${list.length} 项文件变更：\n${JSON.stringify(list, null, 2)}`;
         } catch (e) { preNote = "落地预检未通过：" + e.message + "（必须判 FAIL）"; }
       } else preNote = "执行产出未包含落地指令块（<<<EXEC>>>…<<<END>>>），不会有任何文件变更。";
@@ -353,16 +354,23 @@ async function runCollab(payload, emit, user) {
   emit("done", { mode, task, mock: useMock, steps, final, stepCount: steps.length, attachments: files.map((f) => f.name), landing });
 }
 
-/* 提取各步产出与终稿中的 <<<EXEC>>>…<<<END>>> 指令块并落地；派发模式下验收结论必须为 PASS */
+/* 落地：只认「执行类」步骤产出中的指令块（与预检范围一致）；派发模式下验收结论必须为 PASS，结论取最后一个匹配 */
+const VERDICT_ALL_RE = /<<<VERDICT>>>\s*(PASS|FAIL)\s*<<<END>>>/g;
+function lastVerdict(text) {
+  const ms = [...String(text || "").matchAll(VERDICT_ALL_RE)];
+  return ms.length ? ms[ms.length - 1] : null;
+}
 function applyLanding({ steps, final, mode, userId, taskDesc, role }) {
   if (role !== "admin") return { applied: false, reason: "仅管理员账号可把协同结果落地到运维平台" };
   if (mode === "dispatch") {
     const v = steps.filter((s) => s.phase === "验收").pop();
-    const m = v ? VERDICT_RE.exec(String(v.output || "")) : null;
+    const m = v ? lastVerdict(v.output) : null;
     if (!m) return { applied: false, reason: "验收环节未给出明确结论（需 <<<VERDICT>>>PASS/FAIL<<<END>>>），未落地" };
     if (m[1] !== "PASS") return { applied: false, reason: "验收未通过，已拦截落地" };
   }
-  const ops = collectExecOps([...steps.map((s) => s.output), final]);
+  // 派发/调度/评审/验收类步骤的产出不得携带落地指令，防止指令被复述后未经预检落盘
+  const execOutputs = steps.filter((s) => s.status === "done" && !["派发", "调度", "评审", "验收"].includes(s.phase)).map((s) => s.output);
+  const ops = collectExecOps(mode === "dispatch" ? execOutputs : [...execOutputs, final]);
   if (!ops.length) return { applied: false, reason: "协同产出中未找到落地指令块（<<<EXEC>>>…<<<END>>>）" };
   const bad = ops.find((o) => !o || typeof o !== "object" || o.__invalid || !o.path);
   if (bad) return { applied: false, reason: bad.error || "落地指令缺少 path" };
@@ -377,10 +385,13 @@ function applyLanding({ steps, final, mode, userId, taskDesc, role }) {
 /* ---------- 静态文件 ---------- */
 function serveStatic(req, res, urlPath) {
   // 禁止访问运行数据与隐藏文件（密钥、用户库、上传件一律经鉴权 API 读取）
-  if (/^\/data(\/|$)/i.test(urlPath) || /(^|\/)\.[^/]+/.test(urlPath)) { res.writeHead(403).end("Forbidden"); return; }
-  let filePath = urlPath === "/" ? "/index.html" : urlPath;
+  // 先规范化：反斜杠统一为斜杠、压缩重复斜杠，防止 /data%5cx、//data/x 之类绕过
+  const norm = "/" + String(urlPath).replace(/\\/g, "/").split("/").filter(Boolean).join("/");
+  if (/^\/data(\/|$)/i.test(norm) || /(^|\/)\.[^/]+/.test(norm) || norm.includes("\0")) { res.writeHead(403).end("Forbidden"); return; }
+  let filePath = norm === "/" ? "/index.html" : norm;
   filePath = path.join(ROOT, path.normalize(filePath).replace(/^(\.\.[/\\])+/, ""));
-  if (!filePath.startsWith(ROOT)) { res.writeHead(403).end("Forbidden"); return; }
+  const dataDir = path.join(ROOT, "data") + path.sep;
+  if (!filePath.startsWith(ROOT) || (filePath + path.sep).startsWith(dataDir)) { res.writeHead(403).end("Forbidden"); return; }
   fs.readFile(filePath, (err, data) => {
     if (err) { res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" }).end("404 Not Found"); return; }
     const ext = path.extname(filePath).toLowerCase();
