@@ -16,6 +16,21 @@ const FALLBACK_PROVIDERS = {
   custom: { label: "自定义", baseUrl: "", model: "" },
 };
 
+// WorkBuddy 可用模型与推理档位（与 WorkBuddy 客户端一致）
+const WB_MODELS = [
+  { id: "Hy4", label: "Hy4", ratio: "0.29x" },
+  { id: "Hy4 flash", label: "Hy4 flash", ratio: "限时免费", note: "限时免费" },
+  { id: "DeepSeek-V4.1-Flash", label: "DeepSeek-V4.1-Flash", ratio: "0.11x", note: "夜间折扣" },
+  { id: "MiniMax-M4", label: "MiniMax-M4", ratio: "0.35x" },
+  { id: "MiniMax-M4-Highspeed", label: "MiniMax-M4-Highspeed", ratio: "0.7x" },
+  { id: "GLM-5.4", label: "GLM-5.4", ratio: "0.69x", note: "订阅优先" },
+];
+const WB_TIERS = [
+  { id: "快速", label: "快速", ratio: "0.15x" },
+  { id: "均衡", label: "均衡", ratio: "0.50x" },
+  { id: "极致", label: "极致", ratio: "1.00x" },
+];
+
 let PROVIDERS = {};
 let mode = "parallel";
 let agents = [];
@@ -96,7 +111,7 @@ function renderAgents(focusId) {
     const st = secretStatus[ag.provider];
     const sourceText = st?.source === "server" ? "由服务器环境变量托管" : "已加密存于服务器保险库";
     const keyLabel = p.queue
-      ? "WorkBuddy 模型：在对话里直接执行，无需 Key 或令牌"
+      ? "执行节点：平台派单给 WorkBuddy 自动执行，无需 Key"
       : p.noKey ? "API 密钥：无需" : st?.configured ? `API 密钥：${sourceText}` : "API 密钥：未配置";
     return `
       <div class="cb-agent" data-id="${ag.id}">
@@ -110,11 +125,24 @@ function renderAgents(focusId) {
           <div class="cb-field"><label>名称</label><input data-f="name" value="${esc(ag.name)}" maxlength="16" /></div>
           <div class="cb-field"><label>角色</label><input data-f="role" value="${esc(ag.role || "")}" maxlength="12" placeholder="如：评审" /></div>
           <div class="cb-field full"><label>服务商</label><select data-f="provider">${opts}</select></div>
+          ${p.queue ? `
+          <div class="cb-field full"><label>WorkBuddy 模型</label>
+            <select data-f="model">
+              ${WB_MODELS.map((m) => `<option value="${esc(m.id)}" ${m.id === ag.model ? "selected" : ""}>${esc(m.label)} · ${esc(m.ratio)}${m.note ? "（" + esc(m.note) + "）" : ""}</option>`).join("")}
+              ${WB_MODELS.some((m) => m.id === ag.model) ? "" : `<option value="${esc(ag.model)}" selected>${esc(ag.model || "自定义模型")}</option>`}
+            </select>
+          </div>
+          <div class="cb-field full"><label>推理档位</label>
+            <div class="wb-tier-row">${WB_TIERS.map((t) => `<button type="button" class="wb-tier ${t.id === (ag.tier || "均衡") ? "active" : ""}" data-tier="${esc(t.id)}">${esc(t.label)} <small>${esc(t.ratio)}</small></button>`).join("")}</div>
+          </div>
+          <div class="cb-field full"><label>自定义模型（可选，填了则覆盖上方选择）</label><input data-f="customModel" value="${esc(ag.customModel || "")}" placeholder="例如：Hy4-flash-2026" /></div>
+          ` : `
           <div class="cb-field"><label>模型</label><input data-f="model" value="${esc(ag.model)}" placeholder="${esc(p.model || "模型名")}" /></div>
           <div class="cb-field"><label>接口地址 (可留空用预设)</label><input data-f="baseUrl" value="${esc(ag.baseUrl)}" placeholder="${esc(p.baseUrl || "https://...")}" /></div>
+          `}
           <div class="cb-field full key-field">
             <label class="${st?.configured || p.queue ? "ok" : ""}">${keyLabel}</label>
-            ${p.queue ? `<div class="wb-queue-hint">填好上方任务描述后，点「开始协同」下方的 <b>复制给 WorkBuddy</b>，粘贴到 WorkBuddy 对话发送即可，我会直接执行并返回结果。</div>` : ""}
+            ${p.queue ? `<div class="wb-queue-hint">点「开始协同」后，平台把任务派给 WorkBuddy 执行节点；后台自动化会拉取并执行，结果自动回写到这里。需在「集成中心」生成一次服务令牌。</div>` : ""}
             ${p.noKey ? "" : `<div class="key-row">
               <input data-f="newKey" type="password" autocomplete="off" placeholder="${st?.configured ? "输入新密钥可替换（回车保存）" : "粘贴 API Key，回车保存到服务器"}" />
               <button type="button" data-act="saveKey" title="保存到服务器">保存</button>
@@ -215,6 +243,11 @@ function bindEvents() {
     const card = e.target.closest(".cb-agent"); if (!card) return;
     const act = e.target.closest("[data-act]")?.dataset.act;
     if (act === "del") { agents = agents.filter((a) => a.id !== card.dataset.id); renderAgents(); }
+    else if (e.target.closest(".wb-tier")) {
+      const tier = e.target.closest(".wb-tier").dataset.tier;
+      const ag = agents.find((a) => a.id === card.dataset.id);
+      if (ag) { ag.tier = tier; renderAgents(); toast("推理档位：" + tier); }
+    }
     else if (act === "saveKey") saveKey(card);
     else if (act === "clearKey") {
       const ag = agents.find((a) => a.id === card.dataset.id);
@@ -238,8 +271,6 @@ function bindEvents() {
   });
 
   $("#runBtn").addEventListener("click", run);
-  const copyBtn = $("#copyForWorkBuddy");
-  if (copyBtn) copyBtn.addEventListener("click", copyForWorkBuddy);
   $("#stopBtn").addEventListener("click", () => { if (abortController) abortController.abort(); });
   $("#copyBtn").addEventListener("click", () => navigator.clipboard.writeText(finalText).then(() => toast("结果已复制")).catch(() => toast("复制失败")));
   $("#clearBtn").addEventListener("click", clearResult);
@@ -268,7 +299,9 @@ function onAgentField(e) {
   ag[f] = e.target.value;
   if (f === "provider") {
     const p = PROVIDERS[e.target.value] || {};
-    ag.baseUrl = p.baseUrl || ""; ag.model = p.model || "";
+    ag.baseUrl = p.baseUrl || "";
+    ag.model = p.queue ? "Hy4 flash" : (p.model || "");
+    if (p.queue) ag.tier = ag.tier || "均衡";
     renderAgents();
   }
 }
@@ -300,12 +333,6 @@ async function run() {
   if (agents.length < 1) { toast("至少配置一个 AI"); return; }
   if (running) return;
   const mock = $("#mockToggle").checked;
-
-  // 含 WorkBuddy 节点且非演示模式：它不走服务器队列，直接引导用复制指令
-  if (!mock && agents.some((a) => PROVIDERS[a.provider]?.queue)) {
-    toast("含 WorkBuddy 节点：请点「复制给 WorkBuddy」粘贴到对话执行；或开启演示模式看流程");
-    return;
-  }
 
   running = true;
   finalText = "";
@@ -356,52 +383,6 @@ async function run() {
 
 function modeLabel(m) { return ({ parallel: "并行独立", ensemble: "众包综合", pipeline: "流水接力", review: "主笔评审", router: "智能调度" })[m] || m; }
 
-/* 把当前协同配置打包成一段指令，粘贴到 WorkBuddy 对话即可直接执行 */
-function buildWorkBuddyPrompt() {
-  const task = $("#taskInput").value.trim();
-  const modeDesc = {
-    parallel: "并行独立：各 AI 独立作答后横向对比",
-    ensemble: "众包综合：各 AI 独立作答，再由一个汇总出最优答案",
-    pipeline: "流水接力：按参与 AI 顺序，后者在前者基础上继续完善",
-    review: "主笔评审：主笔出稿→评审→修订迭代",
-    router: "智能调度：先分析任务再分派给合适的 AI 执行",
-  }[mode] || mode;
-  const lines = [
-    "请作为 AI 协同工作台的执行引擎，按以下配置完成这次多 AI 协同任务，并把完整结果返回给我：",
-    "",
-    "【协同模式】" + modeLabel(mode) + "（" + modeDesc + "）",
-    "",
-    "【任务描述】",
-    task || "（未填写任务描述）",
-    "",
-    "【参与 AI 及角色】",
-  ];
-  agents.forEach((a, i) => lines.push(`${i + 1}. ${a.name || "AI" + (i + 1)} — 角色：${a.role || "成员"}；服务商：${PROVIDERS[a.provider]?.label || a.provider}`));
-  if (attachments.length) {
-    lines.push("", "【附件】", attachments.map((f) => "- " + f.name).join("\n"));
-  }
-  const cw = window.currentWorkspace || {};
-  if (cw.name) lines.push("", "【工作空间】" + cw.name + (cw.platform ? " · 绑定平台：" + cw.platform : ""));
-  lines.push("", "请按上述模式分工协作，输出每个 AI 的产出和最终综合结果。");
-  return lines.join("\n");
-}
-
-async function copyForWorkBuddy() {
-  const text = buildWorkBuddyPrompt();
-  try {
-    await navigator.clipboard.writeText(text);
-    toast("已复制协同指令，粘贴到 WorkBuddy 对话发送即可");
-  } catch (e) {
-    // 剪贴板 API 不可用时用临时 textarea 兜底
-    const ta = document.createElement("textarea");
-    ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
-    document.body.appendChild(ta); ta.select();
-    try { document.execCommand("copy"); toast("已复制协同指令，粘贴到 WorkBuddy 对话即可"); }
-    catch (e2) { toast("复制失败，请手动选择文本复制"); }
-    document.body.removeChild(ta);
-  }
-}
-
 function handleSSE(chunk, stepEls) {
   let event = "message", data = "";
   for (const line of chunk.split("\n")) {
@@ -412,6 +393,7 @@ function handleSSE(chunk, stepEls) {
   let d; try { d = JSON.parse(data); } catch (e) { return; }
   if (event === "start") appendSystemNote(`引擎启动 · ${modeLabel(d.mode)} 模式 · ${d.mock ? "演示数据" : "真实模型调用（密钥由服务器注入）"}`);
   else if (event === "attachments") appendAttachments(d.files);
+  else if (event === "queue_wait") appendSystemNote(`已派单给 ${d.agentName}（${d.phase}）· 任务号 ${d.taskId}，等待执行节点回写…`);
   else if (event === "step_start") stepEls[d.i] = appendStep(d);
   else if (event === "step_done") updateStep(stepEls[d.i], d);
   else if (event === "done") showFinal(d);

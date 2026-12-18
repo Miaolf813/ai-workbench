@@ -22,6 +22,22 @@ const MIME = {
   ".ico": "image/x-icon",
 };
 
+/* ===== 实时任务推送总线（派单即推，执行节点秒级收到，无轮询） ===== */
+const agentStreams = new Map(); // userId -> Set<res>
+function agentSubscribe(userId, res) {
+  if (!agentStreams.has(userId)) agentStreams.set(userId, new Set());
+  agentStreams.get(userId).add(res);
+  return () => { const s = agentStreams.get(userId); if (s) { s.delete(res); if (!s.size) agentStreams.delete(userId); } };
+}
+function agentBroadcast(userId, task) {
+  const set = agentStreams.get(userId);
+  if (!set || !set.size) return 0;
+  const payload = `event: task\ndata: ${JSON.stringify({ task })}\n\n`;
+  let n = 0;
+  for (const res of set) { try { res.write(payload); n++; } catch (e) {} }
+  return n;
+}
+
 /* 供应商预设 */
 const PROVIDERS = {
   volcengine: { label: "豆包 · 火山方舟", baseUrl: "https://ark.cn-beijing.volces.com/api/v3", model: "doubao-seed-1-6-250615", keyHint: "ARK_API_KEY", doc: "https://console.volcengine.com/ark" },
@@ -170,12 +186,18 @@ async function runCollab(payload, emit, userId) {
         output = mockOutput(agent, phase, task, inputText && inputText !== fullTask ? inputText : files.map((f) => f.name).join("、"));
       } else if (agent.queue) {
         // WorkBuddy 执行节点：发布任务到队列，等待已登录的 WorkBuddy 领取并回写结果
+        const modelCfg = [
+          `【执行节点】WorkBuddy（本机账号）`,
+          `【指定模型】${agent.customModel || agent.model || "Hy4 flash"}`,
+          `【推理档位】${agent.tier || "均衡"}`,
+        ].join("\n");
         const created = store.createTask(userId, {
           title: `[协同·${agent.name}] ${phase}`,
-          task: `${systemPromptFor(phase, agent)}\n\n---\n\n${String(inputText)}`,
+          task: `${modelCfg}\n\n${systemPromptFor(phase, agent)}\n\n---\n\n${String(inputText)}`,
           attachments: (payload.attachmentIds || []).slice(0, 8),
         });
-        emit("queue_wait", { i: idx, agentId: agent.id, agentName: agent.name, taskId: created.id, phase });
+        const pushed = agentBroadcast(userId, store.getTask(userId, created.id));
+        emit("queue_wait", { i: idx, agentId: agent.id, agentName: agent.name, taskId: created.id, phase, pushed });
         const timeoutMs = Math.max(30000, Math.min(300000, Number(options.queueTimeout) || 120000));
         const deadline = Date.now() + timeoutMs;
         let task = null;
@@ -341,6 +363,18 @@ const server = http.createServer(wrap(async (req, res) => {
   const uid = user.id;
 
   /* ===== 外部 Agent（如 WorkBuddy）任务队列 ===== */
+  // 实时任务流：执行节点保持长连接，派单瞬间推送（无需轮询）
+  if (urlPath === "/api/agent/stream" && method === "GET") {
+    res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", "Connection": "keep-alive", "X-Accel-Buffering": "no" });
+    res.write(`event: ready\ndata: ${JSON.stringify({ ok: true, user: uid })}\n\n`);
+    const unsub = agentSubscribe(uid, res);
+    const hb = setInterval(() => { try { res.write(": ping\n\n"); } catch (e) {} }, 20000);
+    // 连接建立后，若有遗留 pending 任务也立即推送
+    const pending = store.listTasks(uid).find((t) => t.status === "pending");
+    if (pending) { const full = store.getTask(uid, pending.id); if (full) res.write(`event: task\ndata: ${JSON.stringify({ task: full })}\n\n`); }
+    req.on("close", () => { clearInterval(hb); unsub(); });
+    return;
+  }
   if (urlPath === "/api/agent/pull" && method === "GET") {
     const task = store.pullTask(uid, viaToken ? "bearer-agent" : "web");
     return sendJson(res, 200, { ok: true, task });
@@ -391,7 +425,9 @@ const server = http.createServer(wrap(async (req, res) => {
   /* ===== 任务队列（网页侧） ===== */
   if (urlPath === "/api/tasks" && method === "POST") {
     const body = await readBody(req);
-    return sendJson(res, 200, { ok: true, task: store.createTask(uid, { title: body.title, task: body.task, attachments: body.attachments || [] }) });
+    const task = store.createTask(uid, { title: body.title, task: body.task, attachments: body.attachments || [] });
+    const pushed = agentBroadcast(uid, store.getTask(uid, task.id));
+    return sendJson(res, 200, { ok: true, task, pushed });
   }
   if (urlPath === "/api/tasks" && method === "GET") return sendJson(res, 200, { tasks: store.listTasks(uid) });
 
