@@ -21,8 +21,7 @@ const LOG = path.join(DIR, "data", "worker.log");
 const PLATFORM_DIR = "D:\\NEOPS_v11.5_Pro";
 /* 执行后端：workbuddy=调用本机 WorkBuddy 内置引擎；echo=自测（不调引擎，回写含落地指令的模拟结果），仅用于验证收单/回写/落地链路 */
 function backend() {
-  try { const b = JSON.parse(fs.readFileSync(path.join(DIR, "data", "worker_backend.json"), "utf8")).backend; if (b === "echo") return "echo"; } catch (e) {}
-  return "workbuddy";
+  return process.env.WB_WORKER_BACKEND === "echo" ? "echo" : "workbuddy"; // 自测后端只能由手工启动时显式指定，常驻节点永远走真实引擎
 }
 const TASK_TIMEOUT_MS = 25 * 60 * 1000; // 须小于平台队列 30 分钟的 running 超时
 const TIER_TO_EFFORT = { "快速": "low", "均衡": "medium", "极致": "high" };
