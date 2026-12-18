@@ -32,6 +32,7 @@ const PROVIDERS = {
   openai:     { label: "OpenAI",          baseUrl: "https://api.openai.com/v1",               model: "gpt-4o-mini",           keyHint: "sk-...",          doc: "https://platform.openai.com" },
   openrouter: { label: "OpenRouter",      baseUrl: "https://openrouter.ai/api/v1",            model: "openai/gpt-4o-mini",    keyHint: "sk-or-...",       doc: "https://openrouter.ai" },
   ollama:     { label: "Ollama 本地",     baseUrl: "http://localhost:11434/v1",                model: "qwen2.5",               keyHint: "无需 Key",        doc: "https://ollama.com", noKey: true },
+  workbuddy:  { label: "WorkBuddy（本机账号）", baseUrl: "",                                  model: "WorkBuddy 内置模型",     keyHint: "无需 Key · 用已登录账号", doc: "https://www.workbuddy.cn", noKey: true, queue: true },
   custom:     { label: "自定义 (OpenAI 兼容)", baseUrl: "",                                   model: "",                      keyHint: "自定义",          doc: "" },
 };
 
@@ -145,6 +146,7 @@ async function runCollab(payload, emit, userId) {
     ag.baseUrl = ag.baseUrl || PROVIDERS[ag.provider]?.baseUrl || "";
     ag.model = ag.model || PROVIDERS[ag.provider]?.model || "";
     ag.noKey = !!ag.noKey || !!PROVIDERS[ag.provider]?.noKey;
+    ag.queue = !!PROVIDERS[ag.provider]?.queue; // 队列型执行节点（如 WorkBuddy）
     ag.apiKey = ag.noKey ? "" : store.getSecret(userId, ag.provider);
   }
   const files = store.filesForPrompt(userId, payload.attachmentIds || []);
@@ -166,6 +168,31 @@ async function runCollab(payload, emit, userId) {
       if (useMock) {
         await sleep(320 + Math.floor(Math.random() * 380));
         output = mockOutput(agent, phase, task, inputText && inputText !== fullTask ? inputText : files.map((f) => f.name).join("、"));
+      } else if (agent.queue) {
+        // WorkBuddy 执行节点：发布任务到队列，等待已登录的 WorkBuddy 领取并回写结果
+        const created = store.createTask(userId, {
+          title: `[协同·${agent.name}] ${phase}`,
+          task: `${systemPromptFor(phase, agent)}\n\n---\n\n${String(inputText)}`,
+          attachments: (payload.attachmentIds || []).slice(0, 8),
+        });
+        emit("queue_wait", { i: idx, agentId: agent.id, agentName: agent.name, taskId: created.id, phase });
+        const timeoutMs = Math.max(30000, Math.min(300000, Number(options.queueTimeout) || 120000));
+        const deadline = Date.now() + timeoutMs;
+        let task = null;
+        while (Date.now() < deadline) {
+          await sleep(1500);
+          task = store.getTask(userId, created.id);
+          if (task && (task.status === "done" || task.status === "failed")) break;
+        }
+        if (!task || task.status === "pending" || task.status === "running") {
+          status = "error";
+          error = `已发布任务给 WorkBuddy（任务号 ${created.id}），但 ${Math.round(timeoutMs / 1000)} 秒内未收到回写。请在「集成中心」用你已登录的 WorkBuddy 领取并执行该任务。`;
+          output = "";
+        } else if (task.status === "failed") {
+          status = "error"; error = task.error || "WorkBuddy 执行失败"; output = task.result || "";
+        } else {
+          output = task.result || "";
+        }
       } else {
         if (!agent.apiKey && !agent.noKey) throw new Error("未配置密钥：请在该 AI 卡片中把 API Key 保存到服务器，或改用 Ollama 本地模型（无需密钥）");
         output = await callModel(agent, [

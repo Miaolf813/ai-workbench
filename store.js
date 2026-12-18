@@ -249,6 +249,10 @@ function publicTask(t) {
   return { id: t.id, title: t.title, task: t.task, attachments: t.attachmentIds, status: t.status, result: t.result, error: t.error, worker: t.worker, createdAt: t.createdAt, finishedAt: t.finishedAt };
 }
 function listTasks(userId) { return readJson(TASKS_FILE, []).filter((t) => t.userId === userId).slice(-50).reverse().map(publicTask); }
+function getTask(userId, id) {
+  const t = readJson(TASKS_FILE, []).find((x) => x.id === id && x.userId === userId);
+  return t ? publicTask(t) : null;
+}
 function pullTask(userId, worker) {
   const all = readJson(TASKS_FILE, []);
   const t = all.find((x) => x.userId === userId && x.status === "pending");
@@ -301,6 +305,6 @@ module.exports = {
   MAX_FILE_BYTES, MAX_FILES_PER_REQUEST,
   parseMultipart, saveUpload, findFile, readFileBuffer, deleteFile, listFiles, filesForPrompt,
   setSecret, deleteSecret, getSecret, secretStatus, mask, envKey,
-  createTask, listTasks, pullTask, finishTask,
+  createTask, listTasks, getTask, pullTask, finishTask,
   createToken, userByToken, listTokens, revokeToken,
 };
