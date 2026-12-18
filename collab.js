@@ -12,6 +12,7 @@ const FALLBACK_PROVIDERS = {
   moonshot: { label: "Kimi · Moonshot", baseUrl: "https://api.moonshot.cn/v1", model: "moonshot-v1-8k" },
   qwen: { label: "通义千问 · 百炼", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus" },
   ollama: { label: "Ollama 本地", baseUrl: "http://localhost:11434/v1", model: "qwen2.5", noKey: true },
+  workbuddy: { label: "WorkBuddy（本机账号）", baseUrl: "", model: "WorkBuddy 内置模型", noKey: true, queue: true },
   custom: { label: "自定义", baseUrl: "", model: "" },
 };
 
@@ -94,7 +95,9 @@ function renderAgents(focusId) {
     const p = PROVIDERS[ag.provider] || {};
     const st = secretStatus[ag.provider];
     const sourceText = st?.source === "server" ? "由服务器环境变量托管" : "已加密存于服务器保险库";
-    const keyLabel = p.noKey ? "API 密钥：无需" : st?.configured ? `API 密钥：${sourceText}` : "API 密钥：未配置";
+    const keyLabel = p.queue
+      ? "WorkBuddy 模型：在对话里直接执行，无需 Key 或令牌"
+      : p.noKey ? "API 密钥：无需" : st?.configured ? `API 密钥：${sourceText}` : "API 密钥：未配置";
     return `
       <div class="cb-agent" data-id="${ag.id}">
         <div class="cb-agent-head">
@@ -110,7 +113,8 @@ function renderAgents(focusId) {
           <div class="cb-field"><label>模型</label><input data-f="model" value="${esc(ag.model)}" placeholder="${esc(p.model || "模型名")}" /></div>
           <div class="cb-field"><label>接口地址 (可留空用预设)</label><input data-f="baseUrl" value="${esc(ag.baseUrl)}" placeholder="${esc(p.baseUrl || "https://...")}" /></div>
           <div class="cb-field full key-field">
-            <label class="${st?.configured ? "ok" : ""}">${keyLabel}</label>
+            <label class="${st?.configured || p.queue ? "ok" : ""}">${keyLabel}</label>
+            ${p.queue ? `<div class="wb-queue-hint">填好上方任务描述后，点「开始协同」下方的 <b>复制给 WorkBuddy</b>，粘贴到 WorkBuddy 对话发送即可，我会直接执行并返回结果。</div>` : ""}
             ${p.noKey ? "" : `<div class="key-row">
               <input data-f="newKey" type="password" autocomplete="off" placeholder="${st?.configured ? "输入新密钥可替换（回车保存）" : "粘贴 API Key，回车保存到服务器"}" />
               <button type="button" data-act="saveKey" title="保存到服务器">保存</button>
@@ -234,6 +238,8 @@ function bindEvents() {
   });
 
   $("#runBtn").addEventListener("click", run);
+  const copyBtn = $("#copyForWorkBuddy");
+  if (copyBtn) copyBtn.addEventListener("click", copyForWorkBuddy);
   $("#stopBtn").addEventListener("click", () => { if (abortController) abortController.abort(); });
   $("#copyBtn").addEventListener("click", () => navigator.clipboard.writeText(finalText).then(() => toast("结果已复制")).catch(() => toast("复制失败")));
   $("#clearBtn").addEventListener("click", clearResult);
@@ -295,6 +301,12 @@ async function run() {
   if (running) return;
   const mock = $("#mockToggle").checked;
 
+  // 含 WorkBuddy 节点且非演示模式：它不走服务器队列，直接引导用复制指令
+  if (!mock && agents.some((a) => PROVIDERS[a.provider]?.queue)) {
+    toast("含 WorkBuddy 节点：请点「复制给 WorkBuddy」粘贴到对话执行；或开启演示模式看流程");
+    return;
+  }
+
   running = true;
   finalText = "";
   $("#runBtn").disabled = true;
@@ -343,6 +355,52 @@ async function run() {
 }
 
 function modeLabel(m) { return ({ parallel: "并行独立", ensemble: "众包综合", pipeline: "流水接力", review: "主笔评审", router: "智能调度" })[m] || m; }
+
+/* 把当前协同配置打包成一段指令，粘贴到 WorkBuddy 对话即可直接执行 */
+function buildWorkBuddyPrompt() {
+  const task = $("#taskInput").value.trim();
+  const modeDesc = {
+    parallel: "并行独立：各 AI 独立作答后横向对比",
+    ensemble: "众包综合：各 AI 独立作答，再由一个汇总出最优答案",
+    pipeline: "流水接力：按参与 AI 顺序，后者在前者基础上继续完善",
+    review: "主笔评审：主笔出稿→评审→修订迭代",
+    router: "智能调度：先分析任务再分派给合适的 AI 执行",
+  }[mode] || mode;
+  const lines = [
+    "请作为 AI 协同工作台的执行引擎，按以下配置完成这次多 AI 协同任务，并把完整结果返回给我：",
+    "",
+    "【协同模式】" + modeLabel(mode) + "（" + modeDesc + "）",
+    "",
+    "【任务描述】",
+    task || "（未填写任务描述）",
+    "",
+    "【参与 AI 及角色】",
+  ];
+  agents.forEach((a, i) => lines.push(`${i + 1}. ${a.name || "AI" + (i + 1)} — 角色：${a.role || "成员"}；服务商：${PROVIDERS[a.provider]?.label || a.provider}`));
+  if (attachments.length) {
+    lines.push("", "【附件】", attachments.map((f) => "- " + f.name).join("\n"));
+  }
+  const cw = window.currentWorkspace || {};
+  if (cw.name) lines.push("", "【工作空间】" + cw.name + (cw.platform ? " · 绑定平台：" + cw.platform : ""));
+  lines.push("", "请按上述模式分工协作，输出每个 AI 的产出和最终综合结果。");
+  return lines.join("\n");
+}
+
+async function copyForWorkBuddy() {
+  const text = buildWorkBuddyPrompt();
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("已复制协同指令，粘贴到 WorkBuddy 对话发送即可");
+  } catch (e) {
+    // 剪贴板 API 不可用时用临时 textarea 兜底
+    const ta = document.createElement("textarea");
+    ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand("copy"); toast("已复制协同指令，粘贴到 WorkBuddy 对话即可"); }
+    catch (e2) { toast("复制失败，请手动选择文本复制"); }
+    document.body.removeChild(ta);
+  }
+}
 
 function handleSSE(chunk, stepEls) {
   let event = "message", data = "";

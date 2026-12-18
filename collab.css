@@ -225,3 +225,8 @@ html[data-theme="light"] .icon-moon { display: none; }
 /* ---- 工作空间徽标 ---- */
 .cb-ws-badge { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 600; margin-left: 14px; }
 .cb-ws-badge[hidden] { display: none; }
+/* ---- WorkBuddy 队列节点 ---- */
+.wb-queue-hint { margin-top: 6px; padding: 9px 11px; border-radius: 8px; background: var(--accent-soft); border: 1px solid var(--border-soft); font-size: 10.5px; color: var(--text-2); line-height: 1.6; }
+.wb-queue-hint a { color: var(--accent); text-decoration: none; font-weight: 600; }
+.wb-token-btn { display: block; margin-top: 7px; padding: 5px 10px; border-radius: 6px; border: 1px solid var(--accent); background: transparent; color: var(--accent); font-size: 10.5px; cursor: pointer; }
+.wb-token-btn:hover { background: var(--accent); color: #fff; }
