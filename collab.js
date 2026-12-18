@@ -363,6 +363,7 @@ async function run() {
 
   const payload = {
     mode, task, mock,
+    landing: $("#landingToggle")?.checked || false,
     attachmentIds: attachments.map((f) => f.id),
     agents: agents.map((a) => ({ id: a.id, name: a.name, role: a.role, provider: a.provider, baseUrl: a.baseUrl, model: a.model })),
     options: { temperature: parseFloat($("#tempRange").value), rounds: parseInt($("#roundsRange").value, 10), vision: $("#visionToggle").checked },
@@ -410,6 +411,7 @@ function handleSSE(chunk, stepEls) {
   else if (event === "queue_wait") appendSystemNote(`已派单给 ${d.agentName}（${d.phase}）· 任务号 ${d.taskId}，等待执行节点回写…`);
   else if (event === "step_start") stepEls[d.i] = appendStep(d);
   else if (event === "step_done") updateStep(stepEls[d.i], d);
+  else if (event === "landing") showLanding(d);
   else if (event === "done") showFinal(d);
   else if (event === "error") appendSystemNote("引擎错误：" + d.message, true);
   else if (event === "finished") $("#resultSubtitle").textContent = `协同完成 · ${modeLabel(mode)}`;
@@ -459,6 +461,23 @@ function updateStep(el, d) {
   else { status.textContent = `完成 · ${(d.ms / 1000).toFixed(1)}s${d.mock ? " · 演示" : ""}`; out.textContent = d.output || "（无输出）"; }
   $("#stream").scrollTop = $("#stream").scrollHeight;
 }
+function showLanding(d) {
+  const ok = !!d.applied;
+  const div = document.createElement("div");
+  div.className = "cb-landing " + (ok ? "ok" : "fail");
+  const lines = [];
+  lines.push(`<strong>${ok ? "已落地到运维平台" : "落地未执行"}</strong>`);
+  if (ok && d.changes) {
+    lines.push(`<span>已改 ${d.changes.length} 个文件（改前自动备份，可回滚）：</span>`);
+    lines.push(d.changes.map((c) => `<code>${esc(c.path)}</code> <small>${esc(c.op)}</small>`).join(""));
+    if (d.job) lines.push(`<small>任务号 ${esc(d.job.id)}</small>`);
+  } else if (d.reason) {
+    lines.push(`<span>${esc(d.reason)}</span>`);
+  }
+  div.innerHTML = lines.join("");
+  $("#stream").appendChild(div);
+}
+
 function showFinal(d) {
   finalText = d.final || "";
   $("#finalCard").hidden = false;

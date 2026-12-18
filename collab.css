@@ -243,3 +243,12 @@ html[data-theme="light"] .icon-moon { display: none; }
 .cb-order-btn:hover:not(:disabled) { background: var(--accent); color: #fff; }
 .cb-order-btn:disabled { opacity: .25; border-color: var(--border); background: transparent; color: var(--text-3); cursor: not-allowed; }
 .cb-order-label { font-size: 9px; color: var(--text-3); align-self: center; white-space: nowrap; }
+/* ---- 落地执行结果 ---- */
+.cb-landing { margin: 10px 0; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-elev-2); display: flex; flex-direction: column; gap: 6px; }
+.cb-landing.ok { border-color: var(--green); }
+.cb-landing.fail { border-color: var(--amber); }
+.cb-landing strong { font-size: 13px; color: var(--green); }
+.cb-landing.fail strong { color: var(--amber); }
+.cb-landing span { font-size: 11px; color: var(--text-2); }
+.cb-landing code { font-size: 11px; color: var(--accent); background: var(--accent-soft); padding: 2px 6px; border-radius: 4px; }
+.cb-landing small { font-size: 10px; color: var(--text-3); }
