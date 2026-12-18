@@ -367,6 +367,7 @@ async function runCollab(payload, emit, user) {
   }
 
   let final = "";
+  let dispatchExecSteps = null; // dispatch 闭环：仅保留最后一轮执行步骤供落地取值
   const a = (i) => agents[i % Math.max(1, agents.length)];
 
   if (mode === "parallel") {
@@ -413,36 +414,52 @@ async function runCollab(payload, emit, user) {
     const recs = await Promise.all(chosen.map((ag) => step(ag, "执行", `依据调度决策执行任务：\n${fullTask}\n\n调度说明：${decision}`, true)));
     final = `**调度决策**：${decision}\n\n` + recs.map((r) => `### ${r.agentName}\n${r.output}`).join("\n\n---\n\n");
   } else if (mode === "dispatch") {
-    // 派发·执行·验收：第 1 个为调度/验收 AI（如 DeepSeek），其余为执行节点（如 WorkBuddy）
+    // 派发·执行·验收（闭环）：验收未通过时把验收意见回传给执行节点重做，直到通过或达到轮次上限
     const chief = a(0), workers = agents.slice(1).length ? agents.slice(1) : agents;
+    const maxTries = Math.max(1, Math.min(4, Number(process.env.COLLAB_MAX_TRIES) || 3));
     const plan = await step(chief, "派发", `原始任务：${fullTask}\n\n请把该任务拆解成给执行节点的明确工作指令：要改什么、达成什么标准、验收要点。直接输出工作指令本身。`);
     const planText = plan.status === "done" ? plan.output : "";
-    const recs = await Promise.all(workers.map((w) => step(w, "执行", `原始任务：${fullTask}\n\n调度派发的工作指令：\n${planText}\n\n（调度环节提示：${plan.error || "无"}）`, true)));
-    const doneOut = recs.filter((r) => r.status === "done").map((r) => `[${r.agentName} 的执行产出]\n${r.output}`).join("\n\n");
-    const failedOut = recs.filter((r) => r.status === "error").map((r) => `[${r.agentName}] 执行失败：${r.error}`).join("\n");
-    // 落地预检（不写盘）：把执行节点给出的变更指令交给执行器校验，结果作为事实材料供验收核对
-    let preNote = "（本次未开启落地，或执行产出未包含落地指令）";
-    if (!useMock && payload.landing && user.role === "admin") {
-      const ops = collectExecOps(recs.filter((r) => r.status === "done").map((r) => r.output));
-      const bad = ops.find((o) => !o || typeof o !== "object" || o.__invalid || !o.path);
-      if (bad) preNote = "落地预检未通过：" + (bad.error || "落地指令缺少 path") + "（必须判 FAIL）";
-      else if (ops.length) {
-        try {
-          const list = executor.preview(ops).map((p) => ({ path: p.path, op: p.op, existed: p.existed, beforeBytes: p.beforeBytes, afterBytes: p.afterBytes, changed: p.changed, afterText: Buffer.from(p._after, "base64").toString("utf8").slice(0, 6000) }));
-          preNote = `平台执行器预检通过，验收 PASS 后将自动落盘（改前自动备份、可回滚），将产生以下 ${list.length} 项文件变更：\n${JSON.stringify(list, null, 2)}`;
-        } catch (e) { preNote = "落地预检未通过：" + e.message + "（必须判 FAIL）"; }
-      } else preNote = "执行产出未包含落地指令块（<<<EXEC>>>…<<<END>>>），不会有任何文件变更。";
+    let lastRecs = [], lastVerdict = null, verdictText = "", tries = 0, passed = false, roundStart = 0;
+    for (let attempt = 1; attempt <= maxTries; attempt++) {
+      tries = attempt;
+      roundStart = steps.length;
+      const retryNote = attempt > 1
+        ? `\n\n（第 ${attempt}/${maxTries} 轮重做：上一轮验收未通过，必须逐条按以下验收意见修订后重新交付，不得省略未完成项：\n${String(verdictText).slice(0, 3000)}\n）`
+        : "";
+      const recs = await Promise.all(workers.map((w) => step(w, "执行", `原始任务：${fullTask}\n\n调度派发的工作指令：\n${planText}${retryNote}\n\n（调度环节提示：${plan.error || "无"}）`, true)));
+      const doneOut = recs.filter((r) => r.status === "done").map((r) => `[${r.agentName} 的执行产出]\n${r.output}`).join("\n\n");
+      const failedOut = recs.filter((r) => r.status === "error").map((r) => `[${r.agentName}] 执行失败：${r.error}`).join("\n");
+      // 落地预检（不写盘）：把本轮执行节点给出的变更指令交给执行器校验，结果作为事实材料供验收核对
+      let preNote = "（本次未开启落地，或执行产出未包含落地指令）";
+      if (!useMock && payload.landing && user.role === "admin") {
+        const ops = collectExecOps(recs.filter((r) => r.status === "done").map((r) => r.output));
+        const bad = ops.find((o) => !o || typeof o !== "object" || o.__invalid || !o.path);
+        if (bad) preNote = "落地预检未通过：" + (bad.error || "落地指令缺少 path") + "（必须判 FAIL）";
+        else if (ops.length) {
+          try {
+            const list = executor.preview(ops).map((p) => ({ path: p.path, op: p.op, existed: p.existed, beforeBytes: p.beforeBytes, afterBytes: p.afterBytes, changed: p.changed, afterText: Buffer.from(p._after, "base64").toString("utf8").slice(0, 6000) }));
+            preNote = `平台执行器预检通过，验收 PASS 后将自动落盘（改前自动备份、可回滚），将产生以下 ${list.length} 项文件变更：\n${JSON.stringify(list, null, 2)}`;
+          } catch (e) { preNote = "落地预检未通过：" + e.message + "（必须判 FAIL）"; }
+        } else preNote = "执行产出未包含落地指令块（<<<EXEC>>>…<<<END>>>），不会有任何文件变更。";
+      }
+      emit("landing_precheck", { note: String(preNote).slice(0, 300) });
+      const verdict = await step(chief, "验收", `原始任务：${fullTask}\n\n派发指令：\n${planText}\n\n执行产出：\n${doneOut || "（执行节点无产出）"}\n${failedOut}\n\n${preNote}\n\n请逐条核对执行产出与上述预检结果是否满足原始任务与派发指令。执行失败、无产出或预检未通过必须判 FAIL。文件变更以预检给出的变更后内容为准（无需执行节点另行写盘回执）。最后一行必须且只能输出 <<<VERDICT>>>PASS<<<END>>> 或 <<<VERDICT>>>FAIL<<<END>>>。`);
+      verdictText = verdict.output || "";
+      const vm = lastVerdict(verdictText);
+      lastRecs = recs; lastVerdict = verdict;
+      if (vm && vm[1] === "PASS") { passed = true; break; }
     }
-    emit("landing_precheck", { note: String(preNote).slice(0, 300) });
-    const verdict = await step(chief, "验收", `原始任务：${fullTask}\n\n派发指令：\n${planText}\n\n执行产出：\n${doneOut || "（执行节点无产出）"}\n${failedOut}\n\n${preNote}\n\n请逐条核对执行产出与上述预检结果是否满足原始任务与派发指令。执行失败、无产出或预检未通过必须判 FAIL。文件变更以预检给出的变更后内容为准（无需执行节点另行写盘回执）。最后一行必须且只能输出 <<<VERDICT>>>PASS<<<END>>> 或 <<<VERDICT>>>FAIL<<<END>>>。`);
-    final = `**派发指令（${chief.name}）**\n${planText}\n\n` + recs.map((r) => `### ${r.agentName} 执行\n${r.output || "（失败：" + r.error + "）"}`).join("\n\n") + `\n\n**验收结论（${chief.name}）**\n${verdict.output || "（验收失败：" + verdict.error + "）"}`;
+    dispatchExecSteps = steps.slice(roundStart); // 落地只认最后一轮执行产出，避免多轮指令叠加
+    const roundLabel = tries > 1 ? `（共 ${tries} 轮：初做 + ${tries - 1} 轮按验收意见重做）` : "";
+    final = `**派发指令（${chief.name}）**\n${planText}\n\n` + lastRecs.map((r) => `### ${r.agentName} 执行\n${r.output || "（失败：" + r.error + "）"}`).join("\n\n") + `\n\n**验收结论（${chief.name}）**${roundLabel}\n${lastVerdict.output || "（验收失败：" + lastVerdict.error + "）"}`;
+    if (!passed) emit("verdict_unclosed", { tries, maxTries });
   } else {
     throw new Error("未知协同模式: " + mode);
   }
   // 落地执行：从协同产出中提取结构化变更指令并应用到 NEOPS 平台真实文件
   let landing = null;
   if (!useMock && payload.landing) {
-    landing = applyLanding({ steps, final, mode, userId, taskDesc: task, role: user.role });
+    landing = applyLanding({ steps, final, mode, userId, taskDesc: task, role: user.role, execSteps: dispatchExecSteps });
     if (landing) emit("landing", landing);
   }
   emit("done", { mode, task, mock: useMock, steps, final, stepCount: steps.length, attachments: files.map((f) => f.name), landing });
@@ -454,16 +471,18 @@ function lastVerdict(text) {
   const ms = [...String(text || "").matchAll(VERDICT_ALL_RE)];
   return ms.length ? ms[ms.length - 1] : null;
 }
-function applyLanding({ steps, final, mode, userId, taskDesc, role }) {
+function applyLanding({ steps, final, mode, userId, taskDesc, role, execSteps }) {
   if (role !== "admin") return { applied: false, reason: "仅管理员账号可把协同结果落地到运维平台" };
   if (mode === "dispatch") {
     const v = steps.filter((s) => s.phase === "验收").pop();
     const m = v ? lastVerdict(v.output) : null;
     if (!m) return { applied: false, reason: "验收环节未给出明确结论（需 <<<VERDICT>>>PASS/FAIL<<<END>>>），未落地" };
-    if (m[1] !== "PASS") return { applied: false, reason: "验收未通过，已拦截落地" };
+    if (m[1] !== "PASS") return { applied: false, reason: "验收未通过，已拦截落地（详见验收结论）" };
   }
   // 派发/调度/评审/验收类步骤的产出不得携带落地指令，防止指令被复述后未经预检落盘
-  const execOutputs = steps.filter((s) => s.status === "done" && !["派发", "调度", "评审", "验收"].includes(s.phase)).map((s) => s.output);
+  // execSteps：dispatch 多轮重做时只认最后一轮执行产出，与预检范围保持一致
+  const base = Array.isArray(execSteps) && execSteps.length ? execSteps : steps;
+  const execOutputs = base.filter((s) => s.status === "done" && !["派发", "调度", "评审", "验收"].includes(s.phase)).map((s) => s.output);
   const ops = collectExecOps(mode === "dispatch" ? execOutputs : [...execOutputs, final]);
   if (!ops.length) return { applied: false, reason: "协同产出中未找到落地指令块（<<<EXEC>>>…<<<END>>>）" };
   const bad = ops.find((o) => !o || typeof o !== "object" || o.__invalid || !o.path);

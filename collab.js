@@ -33,7 +33,7 @@ const WB_TIERS = [
 ];
 
 let PROVIDERS = {};
-let mode = "dispatch";
+let mode = "router";
 let agents = [];
 let attachments = [];      // 已上传并归属当前用户的文件
 let secretStatus = {};     // 各服务商密钥托管状态
@@ -42,7 +42,8 @@ let abortController = null;
 let finalText = "";
 
 /* ---------- 配置持久化：配置存浏览器本地，下次打开/刷新不重置 ---------- */
-const CFG_KEY = "cb-config-v1";
+const CFG_KEY = "cb-config-v2"; // v2：默认协同模式改为「智能调度」；旧版 v1 配置迁移时保留其余项
+const CFG_OLD_KEYS = ["cb-config-v1"];
 const MODE_HINT = {
   dispatch: "派发·执行·验收：第 1 个 AI 负责派发与验收，其余 AI 执行；验收通过才落地到运维平台。",
   parallel: "并行/众包模式建议 2-4 个；各自独立作答。",
@@ -52,16 +53,46 @@ const MODE_HINT = {
   router: "智能调度：第 1 个为调度 AI，分析任务后分派给其余 AI。",
 };
 function setMode(m) {
-  mode = MODE_HINT[m] ? m : "dispatch";
+  mode = MODE_HINT[m] ? m : "router";
   $$(".cb-mode").forEach((x) => x.classList.toggle("active", x.dataset.mode === mode));
   const h = $("#agentHint");
   if (h) h.textContent = MODE_HINT[mode];
+  const list = $("#modeList");
+  if (list) list.classList.add("collapsed"); // 选定后始终收起，只显示当前模式
   saveConfig();
 }
 function loadConfig() {
-  try { const j = JSON.parse(localStorage.getItem(CFG_KEY) || "null"); return j && typeof j === "object" ? j : null; } catch (e) { return null; }
+  let raw = null, fromOld = false;
+  try { raw = localStorage.getItem(CFG_KEY); } catch (e) {}
+  if (!raw) {
+    for (const k of CFG_OLD_KEYS) {
+      try { const old = localStorage.getItem(k); if (old) { raw = old; fromOld = true; try { localStorage.removeItem(k); } catch (e) {} break; } } catch (e) {}
+    }
+  }
+  if (!raw) return null;
+  try {
+    const j = JSON.parse(raw);
+    if (!j || typeof j !== "object") return null;
+    // 旧版配置迁移：旧默认模式作废，改用新的默认模式（智能调度）；其余配置（AI 列表/任务文字/开关/参数）保留
+    if (fromOld) delete j.mode;
+    return j;
+  } catch (e) { return null; }
+}
+function updateBlockSums() {
+  const ai = $("#aiSum");
+  if (ai) ai.textContent = agents.length ? `${agents.length} 个` : "";
+  const ps = $("#paramsSum");
+  if (ps) {
+    const parts = [];
+    if ($("#tempRange")) parts.push(`温度 ${$("#tempRange").value}`);
+    if ($("#roundsRange")) parts.push(`评审 ${$("#roundsRange").value} 轮`);
+    if ($("#mockToggle") && $("#mockToggle").checked) parts.push("演示模式");
+    if ($("#landingToggle") && $("#landingToggle").checked) parts.push("结果落地");
+    ps.textContent = parts.join(" · ");
+  }
 }
 function saveConfig() {
+  updateBlockSums();
   try {
     localStorage.setItem(CFG_KEY, JSON.stringify({
       mode,
@@ -116,7 +147,7 @@ async function init() {
     setInterval(refreshNodeStatus, 10000); // 仅刷新执行节点在线徽标（任务收发走实时推送，不轮询）
   }
 
-  // 默认配置 = 平台主控的标准分工：DeepSeek 派发与验收，WorkBuddy 执行节点执行；有上次保存的配置则优先恢复
+  // 默认配置 = 平台主控的标准分工：DeepSeek 调度，WorkBuddy 执行节点执行；有上次保存的配置则优先恢复
   const saved = loadConfig();
   if (saved && Array.isArray(saved.agents) && saved.agents.length) {
     agents = saved.agents.slice(0, 6).map((a, i) => {
@@ -125,14 +156,14 @@ async function init() {
     });
   } else {
     agents = [
-      mkAgent("DeepSeek", "deepseek", "派发·验收", 1),
+      mkAgent("DeepSeek", "deepseek", "调度", 1),
       mkAgent("WorkBuddy", "workbuddy", "执行节点", 2),
     ];
     if (agents[1]) agents[1].tier = "均衡";
   }
   bindEvents();
   if (saved) restoreUi(saved);
-  setMode(saved && saved.mode ? saved.mode : "dispatch");
+  setMode(saved && saved.mode ? saved.mode : "router");
   renderAgents();
 }
 
@@ -268,7 +299,19 @@ async function uploadFiles(fileList) {
 function bindEvents() {
   $$(".cb-quick").forEach((b) => b.addEventListener("click", () => { $("#taskInput").value = b.dataset.task; }));
 
-  $$(".cb-mode").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
+  // 协同模式列表默认折叠（只显示当前模式）：折叠态点击展开全部，选中后自动收起
+  $$(".cb-mode").forEach((b) => b.addEventListener("click", () => {
+    const list = $("#modeList");
+    if (list && list.classList.contains("collapsed")) { list.classList.remove("collapsed"); return; }
+    setMode(b.dataset.mode);
+  }));
+
+  // 第 3、4 项（参与 AI / 运行参数）默认折叠：点击标题行展开，再点收起
+  $$(".cb-block-toggle").forEach((h) => h.addEventListener("click", (e) => {
+    if (e.target.closest("button")) return; // 「+ 添加」按钮自行处理展开
+    const b = document.getElementById(h.dataset.target);
+    if (b) b.classList.toggle("collapsed");
+  }));
 
   // 附件：输入框内直接粘贴 / 拖放
   $("#attInput").addEventListener("change", (e) => { uploadFiles(e.target.files); e.target.value = ""; });
@@ -327,6 +370,7 @@ function bindEvents() {
     }
   });
   $("#addAgentBtn").addEventListener("click", () => {
+    const blk = $("#blockAi"); if (blk) blk.classList.remove("collapsed");
     if (agents.length >= 6) return toast("最多 6 个 AI");
     agents.push(mkAgent("AI " + (agents.length + 1), "custom", "成员", agents.length));
     renderAgents();
@@ -597,16 +641,27 @@ function showBanner(kind, html) {
 }
 function showFinal(d) {
   finalText = d.final || "";
-  const execFailed = (d.steps || []).filter((x) => x.phase === "执行" && x.status === "error");
-  const usedFallback = (d.steps || []).some((x) => x.phase === "执行" && /平台兜底执行/.test(String(x.output || x.text || x.result || "")));
+  const steps = d.steps || [];
+  const execFailed = steps.filter((x) => x.phase === "执行" && x.status === "error");
+  const usedFallback = steps.some((x) => x.phase === "执行" && /平台兜底执行/.test(String(x.output || x.text || x.result || "")));
   const landed = d.landing && d.landing.applied;
+  const vSteps = steps.filter((x) => x.phase === "验收" && x.status === "done");
+  const vText = vSteps.length ? String(vSteps[vSteps.length - 1].output || "") : "";
+  const verdictPass = /<<<VERDICT>>>\s*PASS\s*<<<END>>>/.test(vText);
+  const verdictFail = /<<<VERDICT>>>\s*FAIL\s*<<<END>>>/.test(vText);
+  const roundsRun = vSteps.length;
   const fallbackNote = usedFallback ? "<span>WorkBuddy 内置引擎未登录，本次由平台模型代为执行，已实时读取平台文件，依据可核对。</span>" : "";
   if (execFailed.length) {
     showBanner("fail", `<strong>执行环节失败</strong><span>${esc(execFailed[0].error || "未知错误")}</span>`);
+  } else if (verdictFail) {
+    const retryNote = roundsRun > 1 ? `已自动回传验收意见重做 ${roundsRun - 1} 轮（共 ${roundsRun} 次执行）仍未通过；` : `已执行 1 轮，验收未通过；`;
+    showBanner("fail", `<strong>验收未通过，任务未闭环</strong><span>${retryNote}具体未通过项见下方验收结论。</span>${fallbackNote}`);
   } else if (landed) {
     showBanner("ok", `<strong>执行完成并已落地到运维平台</strong><span>${d.landing.changes.map((c) => `<code>${esc(c.path)}</code>`).join(" ")}</span>${fallbackNote}`);
   } else if (d.landing && d.landing.reason) {
-    showBanner("warn", `<strong>执行完成，未改动运维平台文件</strong><span>${esc(d.landing.reason)}</span>${fallbackNote}`);
+    showBanner("warn", `<strong>${verdictPass ? "验收通过，未改动运维平台文件" : "执行完成，未改动运维平台文件"}</strong><span>${esc(d.landing.reason)}</span>${fallbackNote}`);
+  } else if (verdictPass) {
+    showBanner("ok", `<strong>验收通过${roundsRun > 1 ? `（共 ${roundsRun} 轮）` : ""}</strong>${fallbackNote}`);
   } else {
     showBanner("ok", `<strong>执行完成</strong>${fallbackNote}`);
   }

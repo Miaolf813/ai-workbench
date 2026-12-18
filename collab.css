@@ -86,6 +86,13 @@ html[data-theme="light"] .icon-moon { display: none; }
 .cb-step-num { width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center; font-size: 11px; font-weight: 700; background: var(--accent-soft); color: var(--accent); }
 .cb-add-agent { margin-left: auto; font-size: 11.5px; color: var(--accent); font-weight: 600; padding: 4px 9px; border-radius: 7px; background: var(--accent-soft); }
 .cb-add-agent:hover { filter: brightness(1.15); }
+/* 左侧设置区块（协同模式 / 参与 AI / 运行参数）默认折叠：只显示标题与摘要，点击标题展开、再点收起 */
+.cb-block.collapsed > :not(.cb-block-head) { display: none; }
+.cb-block-head.cb-block-toggle { cursor: pointer; user-select: none; }
+.cb-block-head.cb-block-toggle::after { content: "展开 ▾"; margin-left: auto; font-size: 11px; font-weight: 500; color: var(--text-3); white-space: nowrap; }
+.cb-block:not(.collapsed) > .cb-block-head.cb-block-toggle::after { content: "收起 ▴"; }
+.cb-block-sum { font-size: 11px; font-weight: 500; color: var(--text-3); white-space: nowrap; margin-left: 2px; }
+.cb-block:not(.collapsed) .cb-block-sum { display: none; }
 .cb-hint { font-size: 11px; color: var(--text-3); margin: -4px 0 11px; line-height: 1.5; }
 
 .cb-textarea { width: 100%; background: var(--bg-elev-2); border: 1px solid var(--border); border-radius: 10px; padding: 12px; outline: none; resize: vertical; line-height: 1.6; font-size: 13px; }
@@ -101,6 +108,9 @@ html[data-theme="light"] .icon-moon { display: none; }
 .cb-mode.active { border-color: var(--accent); background: var(--accent-soft); }
 .cb-mode-ico { width: 30px; height: 30px; flex: none; display: grid; place-items: center; border-radius: 8px; background: var(--bg-elev); border: 1px solid var(--border); font-size: 16px; font-weight: 700; color: var(--accent); }
 .cb-mode.active .cb-mode-ico { background: var(--accent); color: #fff; border-color: var(--accent); }
+/* 协同模式列表默认折叠：只显示当前模式；点击当前模式展开全部，选定后自动收起 */
+.cb-modes.collapsed .cb-mode:not(.active) { display: none; }
+.cb-modes.collapsed .cb-mode.active::after { content: "点击切换 ▾"; margin-left: auto; font-size: 11px; color: var(--text-3); white-space: nowrap; flex: none; }
 .cb-mode-body { display: flex; flex-direction: column; }
 .cb-mode-body strong { font-size: 12.5px; font-weight: 650; }
 .cb-mode-body small { font-size: 10.5px; color: var(--text-3); margin-top: 2px; }

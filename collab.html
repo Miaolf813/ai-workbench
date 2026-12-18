@@ -68,8 +68,8 @@
           <!-- 协同模式 -->
           <div class="cb-block">
             <div class="cb-block-head"><span class="cb-step-num">2</span><h2>协同模式</h2></div>
-            <div class="cb-modes" id="modeList">
-              <button class="cb-mode active" data-mode="dispatch">
+            <div class="cb-modes collapsed" id="modeList">
+              <button class="cb-mode" data-mode="dispatch">
                 <span class="cb-mode-ico">✓</span>
                 <span class="cb-mode-body"><strong>派发·执行·验收</strong><small>第 1 个 AI 派发并验收，其余 AI 执行；验收通过才落地</small></span>
               </button>
@@ -89,7 +89,7 @@
                 <span class="cb-mode-ico">⇄</span>
                 <span class="cb-mode-body"><strong>主笔评审</strong><small>出稿→评审→修订，可迭代</small></span>
               </button>
-              <button class="cb-mode" data-mode="router">
+              <button class="cb-mode active" data-mode="router">
                 <span class="cb-mode-ico">⑂</span>
                 <span class="cb-mode-body"><strong>智能调度</strong><small>调度 AI 分析后分派合适的执行者</small></span>
               </button>
@@ -97,8 +97,8 @@
           </div>
 
           <!-- 参与 AI -->
-          <div class="cb-block">
-            <div class="cb-block-head"><span class="cb-step-num">3</span><h2>参与 AI</h2>
+          <div class="cb-block collapsed" id="blockAi">
+            <div class="cb-block-head cb-block-toggle" data-target="blockAi"><span class="cb-step-num">3</span><h2>参与 AI</h2><span class="cb-block-sum" id="aiSum"></span>
               <button class="cb-add-agent" id="addAgentBtn" title="添加一个 AI">+ 添加</button>
             </div>
             <p class="cb-hint" id="agentHint">默认配置：第 1 个 AI（DeepSeek）负责派发与验收，其余 AI（WorkBuddy 执行节点）负责执行。API Key 回车后即加密存入服务器，之后由服务器在调用时注入，浏览器不再保存。</p>
@@ -106,8 +106,8 @@
           </div>
 
           <!-- 运行参数 -->
-          <div class="cb-block">
-            <div class="cb-block-head"><span class="cb-step-num">4</span><h2>运行参数</h2></div>
+          <div class="cb-block collapsed" id="blockParams">
+            <div class="cb-block-head cb-block-toggle" data-target="blockParams"><span class="cb-step-num">4</span><h2>运行参数</h2><span class="cb-block-sum" id="paramsSum"></span></div>
             <div class="cb-opts">
               <label class="cb-opt">
                 <span>温度 <b id="tempVal">0.7</b></span>
