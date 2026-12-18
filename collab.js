@@ -120,6 +120,7 @@ function renderAgents(focusId) {
           <span class="cb-agent-title">AI ${i + 1}</span>
           <span class="cb-agent-role">${esc(ag.role || "成员")}</span>
           <span class="cb-agent-order" title="排列顺序：第1个为调度/主笔，其余为执行">
+            <span class="cb-order-label">顺序</span>
             <button class="cb-order-btn" data-act="moveUp" ${i === 0 ? "disabled" : ""} title="上移">↑</button>
             <button class="cb-order-btn" data-act="moveDown" ${i === agents.length - 1 ? "disabled" : ""} title="下移">↓</button>
           </span>
