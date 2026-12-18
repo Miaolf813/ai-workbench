@@ -58,6 +58,28 @@
 
 > 若只在内网/局域网使用，可跳过公网部署要点，直接用内网 IP 访问即可。
 
+## 开机常驻服务（Windows）
+
+工作台已注册为系统级常驻服务，不依赖当前登录会话：
+
+- `AIWorkbench_AutoStart`：开机自动启动看护进程（`watchdog.js`），以 SYSTEM 账户最高权限运行。
+- `AIWorkbench_KeepAlive`：每 10 分钟检查一次，即使看护进程被关闭也会重新拉起。
+- 看护进程每 5 秒探测 `127.0.0.1:8003`，服务不可达时立即后台重启 `server.js`。
+- Node 运行时已复制到 `runtime/node.exe`，不受 WorkBuddy 升级或 PATH 变化影响。
+
+管理命令（在项目目录打开 PowerShell，需管理员权限）：
+
+```powershell
+.\service.ps1 status   # 查看任务状态、端口、进程、HTTP
+.\service.ps1 stop     # 停止服务与计划任务
+.\service.ps1 start    # 启动
+.\service.ps1 restart  # 重启
+```
+
+排障日志：`data/watchdog.log`（看护与服务的启停记录）、`data/watchdog.pid`（看护进程号）。
+
+> 常驻服务只保证进程持续可用。若要让局域网以外的设备访问，仍需按上文完成防火墙/安全组放行。
+
 ## 核心能力：AI 协同工作台（`collab.html`）
 
 给一个任务，让多个 AI 分工协作，全程实时可视化。这是本平台的核心目的。

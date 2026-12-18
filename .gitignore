@@ -5,3 +5,6 @@ data/
 .env
 .idea/
 .vscode/
+
+# 自包含 Node 运行时（本地常驻服务依赖，不入库）
+runtime/
