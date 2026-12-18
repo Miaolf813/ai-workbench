@@ -40,10 +40,15 @@ async function init() {
   // 工作空间上下文（来自主工作台 URL 参数）
   const wsParams = new URLSearchParams(location.search);
   const wsName = wsParams.get("name");
-  window.currentWorkspace = { id: wsParams.get("ws") || "", name: wsName || "" };
+  const platform = wsParams.get("platform");
+  const platPath = wsParams.get("path");
+  window.currentWorkspace = { id: wsParams.get("ws") || "", name: wsName || "", platform: platform || "", path: platPath || "" };
   if (wsName) {
     const badge = $("#cbWsBadge");
-    if (badge) { badge.hidden = false; $("#cbWsName").textContent = wsName; }
+    if (badge) {
+      badge.hidden = false;
+      $("#cbWsName").textContent = platform ? `${wsName} · ${platform}` : wsName;
+    }
   }
 
   if (online) {
@@ -277,9 +282,14 @@ function toast(msg) {
 async function run() {
   let task = $("#taskInput").value.trim();
   if (!task) { toast("请先填写任务描述"); return; }
-  // 注入工作空间上下文：让各 AI 明确这是哪个业务空间的工作
-  if (window.currentWorkspace?.name) {
-    task = `【工作空间：${window.currentWorkspace.name}】\n${task}`;
+  // 注入工作空间 + 绑定平台上下文：让各 AI 明确这是哪个业务平台的工作
+  const cw = window.currentWorkspace || {};
+  if (cw.name) {
+    let header = `【工作空间：${cw.name}`;
+    if (cw.platform) header += ` · 绑定平台：${cw.platform}`;
+    if (cw.path) header += ` · 代码目录：${cw.path}`;
+    header += `】\n`;
+    task = header + task;
   }
   if (agents.length < 1) { toast("至少配置一个 AI"); return; }
   if (running) return;

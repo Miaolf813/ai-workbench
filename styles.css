@@ -477,3 +477,20 @@ html[data-theme="light"] #themeToggle .icon-moon { display: none; }
 .ws-add:hover, .ws-rename:hover { border-color: var(--accent); color: var(--accent); }
 .ws-rename { border-style: solid; }
 .ws-form-hint { font-size: 10.5px; color: var(--text-3); line-height: 1.5; margin: 2px 0 6px; }
+
+/* ===================== 绑定业务平台卡 ===================== */
+.platform-card { margin: 0 0 20px; padding: 16px 18px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-elev); }
+.platform-card[hidden] { display: none; }
+.platform-head { display: flex; align-items: center; gap: 11px; margin-bottom: 13px; }
+.platform-icon { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 9px; background: var(--accent-soft); font-size: 18px; flex: none; }
+.platform-title { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.platform-title strong { font-size: 14px; font-weight: 700; }
+.platform-title small { font-size: 10.5px; color: var(--text-3); margin-top: 2px; }
+.platform-open { font-size: 11.5px; color: var(--accent); text-decoration: none; padding: 6px 11px; border-radius: 7px; border: 1px solid var(--border); white-space: nowrap; }
+.platform-open:hover { border-color: var(--accent); }
+.platform-meta { display: grid; grid-template-columns: repeat(2, 1fr); gap: 9px 18px; }
+.platform-meta > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.platform-meta span { font-size: 9.5px; color: var(--text-3); }
+.platform-meta b, .platform-meta code { font-size: 11.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.platform-meta code { font-family: ui-monospace, Consolas, monospace; color: var(--accent); background: var(--accent-soft); padding: 2px 6px; border-radius: 5px; align-self: flex-start; }
+@media (max-width: 700px) { .platform-meta { grid-template-columns: 1fr; } }
