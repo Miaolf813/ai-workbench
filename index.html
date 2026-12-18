@@ -29,6 +29,21 @@
         </button>
       </div>
 
+      <!-- 工作空间切换器 -->
+      <div class="ws-switcher" id="wsSwitcher">
+        <button class="ws-toggle" id="wsToggle" title="切换工作空间">
+          <span class="ws-current-icon" id="wsCurrentIcon">⚡</span>
+          <span class="ws-current-text"><small>当前工作空间</small><strong id="wsCurrentName">运维平台</strong></span>
+          <svg class="ws-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="ws-panel" id="wsPanel" hidden>
+          <div class="ws-panel-head">切换工作空间</div>
+          <div class="ws-list" id="wsList"></div>
+          <button class="ws-add" id="wsAdd">＋ 新建工作空间</button>
+          <button class="ws-rename" id="wsRenameBtn">✎ 重命名 / 管理当前空间</button>
+        </div>
+      </div>
+
       <nav class="nav" aria-label="工具分类">
         <div class="nav-label">工作区</div>
         <a class="nav-item cb-entry" href="collab.html" style="text-decoration:none">
@@ -257,6 +272,28 @@
             <button type="button" class="btn btn-ghost" id="editCancel">取消</button>
             <button type="submit" class="btn btn-primary">保存</button>
           </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 工作空间编辑弹窗 -->
+  <div class="modal-backdrop" id="wsBackdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <h2 id="wsModalTitle">工作空间</h2>
+        <button class="icon-btn" id="wsCancel" aria-label="关闭" title="关闭"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+      </div>
+      <form id="wsForm" class="tool-form" onsubmit="return false">
+        <label>空间名称 <span class="req">*</span><input type="text" id="wsName" required maxlength="20" placeholder="例如：运维平台、财务部、个人项目" /></label>
+        <div class="form-row">
+          <label>图标（Emoji）<input type="text" id="wsIcon" maxlength="4" value="📁" /></label>
+          <label>描述<input type="text" id="wsDesc" maxlength="40" placeholder="这个空间用来做什么" /></label>
+        </div>
+        <p class="ws-form-hint">每个工作空间有独立的收藏、待办、便签和自定义工具，彼此隔离。</p>
+        <div class="modal-actions split">
+          <button type="button" class="btn btn-danger" id="wsDelete">删除此空间</button>
+          <button type="button" class="btn btn-primary" id="wsSave">创建工作空间</button>
         </div>
       </form>
     </div>

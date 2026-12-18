@@ -451,3 +451,29 @@ html[data-theme="light"] #themeToggle .icon-moon { display: none; }
   .stat-icon { width: 36px; height: 36px; }
   .stat-value { font-size: 19px; }
 }
+
+/* ===================== 工作空间 ===================== */
+.ws-switcher { position: relative; margin: 12px 10px 4px; }
+.ws-toggle { width: 100%; display: flex; align-items: center; gap: 9px; padding: 9px 10px; border-radius: 10px; background: var(--bg-elev-2); border: 1px solid var(--border); color: var(--text); cursor: pointer; text-align: left; }
+.ws-toggle:hover { border-color: var(--accent); }
+.ws-current-icon { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; background: var(--accent-soft); font-size: 16px; flex: none; }
+.ws-current-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.ws-current-text small { font-size: 9.5px; color: var(--text-3); }
+.ws-current-text strong { font-size: 12.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-caret { width: 14px; height: 14px; color: var(--text-3); flex: none; transition: transform .15s; }
+.ws-panel { position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 60; background: var(--bg-elev); border: 1px solid var(--border); border-radius: 12px; padding: 8px; box-shadow: 0 12px 32px rgba(0,0,0,.45); }
+.ws-panel[hidden] { display: none; }
+.ws-panel-head { font-size: 10px; color: var(--text-3); padding: 4px 8px 8px; }
+.ws-list { display: flex; flex-direction: column; gap: 3px; max-height: 240px; overflow-y: auto; }
+.ws-item { display: flex; align-items: center; gap: 9px; padding: 7px 8px; border-radius: 8px; cursor: pointer; }
+.ws-item:hover { background: var(--bg-elev-2); }
+.ws-item.active { background: var(--accent-soft); }
+.ws-item-icon { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 7px; background: var(--bg-elev-2); font-size: 15px; flex: none; }
+.ws-item-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.ws-item-text strong { font-size: 11.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-item-text small { font-size: 9.5px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-item-check { color: var(--accent); font-size: 12px; flex: none; }
+.ws-add, .ws-rename { width: 100%; margin-top: 6px; padding: 8px; border-radius: 8px; border: 1px dashed var(--border); background: transparent; color: var(--text-2); font-size: 11px; cursor: pointer; }
+.ws-add:hover, .ws-rename:hover { border-color: var(--accent); color: var(--accent); }
+.ws-rename { border-style: solid; }
+.ws-form-hint { font-size: 10.5px; color: var(--text-3); line-height: 1.5; margin: 2px 0 6px; }
