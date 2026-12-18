@@ -157,17 +157,25 @@ function bindEvents() {
     }[mode];
   }));
 
-  // 附件
-  $("#attInput").addEventListener("change", (e) => uploadFiles(e.target.files));
+  // 附件：输入框内直接粘贴 / 拖放
+  $("#attInput").addEventListener("change", (e) => { uploadFiles(e.target.files); e.target.value = ""; });
   $("#attPick").addEventListener("click", () => $("#attInput").click());
-  $("#attDrop").addEventListener("paste", (e) => {
+  const box = $("#taskBox");
+  box.addEventListener("paste", (e) => {
     const items = Array.from(e.clipboardData?.items || []).filter((i) => i.kind === "file").map((i) => i.getAsFile()).filter(Boolean);
-    if (items.length) uploadFiles(items);
+    if (!items.length) return;
+    e.preventDefault();
+    uploadFiles(items);
   });
-  const drop = $("#attDrop");
-  for (const ev of ["dragenter", "dragover"]) drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); });
-  for (const ev of ["dragleave", "drop"]) drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); });
-  drop.addEventListener("drop", (e) => uploadFiles(e.dataTransfer.files));
+  let dragDepth = 0;
+  const setOver = (on) => { box.classList.toggle("over", on); $("#taskOver").hidden = !on; };
+  box.addEventListener("dragenter", (e) => { e.preventDefault(); if (++dragDepth === 1) setOver(true); });
+  box.addEventListener("dragover", (e) => e.preventDefault());
+  box.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; setOver(false); } });
+  box.addEventListener("drop", (e) => {
+    e.preventDefault(); dragDepth = 0; setOver(false);
+    uploadFiles(e.dataTransfer.files);
+  });
   $("#attList").addEventListener("click", async (e) => {
     const row = e.target.closest(".cb-att"); if (!row) return;
     if (e.target.closest('[data-act="delAtt"]')) {

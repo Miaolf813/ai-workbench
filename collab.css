@@ -179,8 +179,12 @@ html[data-theme="light"] .icon-moon { display: none; }
 }
 
 /* ---- 附件 ---- */
+.cb-task-box { position: relative; }
+.cb-task-box.over { border-radius: 12px; box-shadow: 0 0 0 2px var(--accent); background: var(--accent-soft); }
+.cb-task-over { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; border-radius: 12px; background: var(--bg-elev); border: 2px dashed var(--accent); }
+.cb-task-over[hidden] { display: none; }
+.cb-task-over span { font-size: 13px; font-weight: 600; color: var(--accent); }
 .cb-att-drop { margin-top: 12px; display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px dashed var(--border); border-radius: 11px; background: var(--bg-elev-2); outline: none; }
-.cb-att-drop:focus, .cb-att-drop.over { border-color: var(--accent); background: var(--accent-soft); }
 .cb-att-drop-main { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 .cb-att-drop-main strong { font-size: 12.5px; }
 .cb-att-drop-main span { font-size: 10.5px; color: var(--text-3); margin-top: 3px; }

@@ -40,20 +40,23 @@
           <!-- 任务输入 -->
           <div class="cb-block">
             <div class="cb-block-head"><span class="cb-step-num">1</span><h2>任务描述</h2></div>
-            <textarea id="taskInput" class="cb-textarea" rows="4" placeholder="例：为一家新能源运维公司写一份面向客户的 AI 运维方案，要求专业、可落地，并给出实施步骤。"></textarea>
+            <div class="cb-task-box" id="taskBox">
+            <textarea id="taskInput" class="cb-textarea" rows="4" placeholder="例：为一家新能源运维公司写一份面向客户的 AI 运维方案，要求专业、可落地，并给出实施步骤。可直接粘贴截图或把文件拖到这里。"></textarea>
             <div class="cb-quick-tasks">
               <button class="cb-quick" data-task="写一份新能源电站 AI 运维方案，包含背景、架构、实施步骤与收益。">写方案</button>
               <button class="cb-quick" data-task="分析某光伏电站发电量下降的可能原因，并给出排查清单。">做诊断</button>
               <button class="cb-quick" data-task="把一段技术说明改写成面向管理层的一页纸汇报。">改汇报</button>
             </div>
-            <div class="cb-att-drop" id="attDrop" tabindex="0" title="也可在此区域直接 Ctrl+V 粘贴截图">
+            <div class="cb-att-drop" id="attBar" title="也可在上方输入框直接 Ctrl+V 粘贴截图">
               <input type="file" id="attInput" multiple accept=".png,.jpg,.jpeg,.gif,.webp,.txt,.md,.csv,.json,.xml,.html,.yaml,.yml,.log,.pdf,.docx,.xlsx" hidden />
               <div class="cb-att-drop-main">
                 <strong>添加附件或图片</strong>
-                <span>点击选择、拖拽到此，或直接粘贴截图 · 单个 ≤ 8MB · 最多 8 个</span>
+                <span>点击选择，或直接在上方输入框粘贴截图、拖入文件 · 单个 ≤ 8MB · 最多 8 个</span>
               </div>
               <span class="cb-att-status" id="attStatus"></span>
               <button class="cb-add-agent" type="button" id="attPick">选择文件</button>
+            </div>
+            <div class="cb-task-over" id="taskOver" hidden><span>松开鼠标，添加为附件</span></div>
             </div>
             <p class="cb-hint">支持图片（png/jpg/gif/webp）、文本与代码、pdf、docx、xlsx。文本类附件自动提取正文并注入任务；图片可在下方选择直传给支持视觉的模型。</p>
             <div class="cb-atts"><span class="cb-att-count" id="attCount"></span><div id="attList"></div></div>
