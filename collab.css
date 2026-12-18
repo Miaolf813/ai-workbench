@@ -225,3 +225,20 @@ html[data-theme="light"] .icon-moon { display: none; }
 /* ---- 工作空间徽标 ---- */
 .cb-ws-badge { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 600; margin-left: 14px; }
 .cb-ws-badge[hidden] { display: none; }
+/* ---- WorkBuddy 队列节点 ---- */
+.wb-queue-hint { margin-top: 6px; padding: 9px 11px; border-radius: 8px; background: var(--accent-soft); border: 1px solid var(--border-soft); font-size: 10.5px; color: var(--text-2); line-height: 1.6; }
+.wb-queue-hint a { color: var(--accent); text-decoration: none; font-weight: 600; }
+.wb-token-btn { display: block; margin-top: 7px; padding: 5px 10px; border-radius: 6px; border: 1px solid var(--accent); background: transparent; color: var(--accent); font-size: 10.5px; cursor: pointer; }
+.wb-token-btn:hover { background: var(--accent); color: #fff; }
+/* ---- WorkBuddy 模型/档位选择 ---- */
+.wb-tier-row { display: flex; gap: 6px; }
+.wb-tier { flex: 1; padding: 7px 6px; border-radius: 7px; border: 1px solid var(--border); background: var(--bg-elev-2); color: var(--text-2); font-size: 11px; font-weight: 600; cursor: pointer; }
+.wb-tier small { display: block; font-size: 9px; color: var(--text-3); font-weight: 400; margin-top: 2px; }
+.wb-tier:hover { border-color: var(--accent); }
+.wb-tier.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.wb-tier.active small { color: var(--accent); }
+/* ---- AI 卡片排序 ---- */
+.cb-agent-order { display: inline-flex; gap: 2px; margin-left: 2px; }
+.cb-order-btn { width: 18px; height: 18px; border-radius: 4px; border: 1px solid var(--border); background: transparent; color: var(--text-3); font-size: 11px; line-height: 1; cursor: pointer; padding: 0; }
+.cb-order-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.cb-order-btn:disabled { opacity: .3; cursor: not-allowed; }
