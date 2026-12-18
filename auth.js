@@ -8,6 +8,7 @@ const crypto = require("crypto");
 const DATA_DIR = path.join(__dirname, "data");
 const USERS_FILE = path.join(DATA_DIR, "users.json");
 const CRED_FILE = path.join(DATA_DIR, "ADMIN_CREDENTIALS.txt");
+const SESSIONS_FILE = path.join(DATA_DIR, "sessions.json");
 const SESSION_TTL = 24 * 60 * 60 * 1000; // 24h
 const COOKIE_NAME = "wb_session";
 
@@ -71,21 +72,33 @@ function ensureAdmin() {
   console.log("========================================\n");
 }
 
-/* ---------- 会话表（内存） ---------- */
-const sessions = new Map(); // token -> { userId, expiresAt }
+/* ---------- 会话表（落盘持久化：服务重启不掉登录） ---------- */
+function loadSessions() {
+  try {
+    if (!fs.existsSync(SESSIONS_FILE)) return {};
+    return JSON.parse(fs.readFileSync(SESSIONS_FILE, "utf8")) || {};
+  } catch (e) { return {}; }
+}
+function saveSessions(obj) {
+  try { fs.writeFileSync(SESSIONS_FILE, JSON.stringify(obj), { encoding: "utf8", mode: 0o600 }); } catch (e) {}
+}
+const sessions = new Map(Object.entries(loadSessions())); // token -> { userId, expiresAt }
 function createSession(userId) {
   const token = crypto.randomBytes(32).toString("hex");
   sessions.set(token, { userId, expiresAt: Date.now() + SESSION_TTL });
+  saveSessions(Object.fromEntries(sessions));
   return token;
 }
 function getSession(token) {
   if (!token) return null;
   const s = sessions.get(token);
   if (!s) return null;
-  if (Date.now() > s.expiresAt) { sessions.delete(token); return null; }
+  if (Date.now() > s.expiresAt) { sessions.delete(token); saveSessions(Object.fromEntries(sessions)); return null; }
   return s;
 }
-function destroySession(token) { if (token) sessions.delete(token); }
+function destroySession(token) {
+  if (token) { sessions.delete(token); saveSessions(Object.fromEntries(sessions)); }
+}
 
 /* ---------- 登录失败限流 ---------- */
 const attempts = new Map(); // key -> { count, until }
