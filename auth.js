@@ -151,6 +151,10 @@ function currentUser(token) {
   const user = loadUsers().find((u) => u.id === s.userId);
   return user ? publicUser(user) : null;
 }
+function publicUserById(id) {
+  const user = loadUsers().find((u) => u.id === id);
+  return user ? publicUser(user) : null;
+}
 function changePassword(userId, oldPassword, newPassword) {
   const users = loadUsers();
   const user = users.find((u) => u.id === userId);
@@ -168,5 +172,5 @@ ensureAdmin();
 module.exports = {
   COOKIE_NAME, parseCookies, sessionCookie, clearCookie,
   rateLimited, recordFail, clearFails,
-  register, login, currentUser, destroySession, changePassword,
+  register, login, currentUser, publicUserById, destroySession, changePassword,
 };

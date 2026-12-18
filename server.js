@@ -1,14 +1,16 @@
-/* AI 协同工作台 —— 本地网关 + 多模型协同编排 + 账号认证（零依赖，Node 18+） */
+/* AI 协同工作台 —— 网关：认证 + 协同编排 + 附件 + 密钥托管 + 外部 Agent 任务队列（零依赖，Node 18+） */
 "use strict";
 
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const auth = require("./auth");
+const store = require("./store");
 
 const ROOT = __dirname;
 const PORT = process.env.PORT || 8002;
 const HOST = "0.0.0.0"; // 绑定所有网卡，支持局域网/公网远程访问
+const MAX_UPLOAD_BYTES = 40 * 1024 * 1024;
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -43,18 +45,27 @@ function sendJson(res, code, obj, extraHeaders = {}) {
   });
   res.end(JSON.stringify(obj));
 }
-function readBody(req) {
+function readRawBody(req, limit = 5e6) {
   return new Promise((resolve, reject) => {
-    let raw = "";
-    req.on("data", (c) => { raw += c; if (raw.length > 5e6) { reject(new Error("请求体过大")); req.destroy(); } });
-    req.on("end", () => { try { resolve(raw ? JSON.parse(raw) : {}); } catch (e) { reject(new Error("JSON 解析失败")); } });
+    const chunks = []; let size = 0;
+    req.on("data", (c) => { size += c.length; if (size > limit) { reject(new Error("请求体过大")); req.destroy(); return; } chunks.push(c); });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
     req.on("error", reject);
   });
+}
+async function readBody(req) {
+  const raw = await readRawBody(req);
+  if (!raw.length) return {};
+  try { return JSON.parse(raw.toString("utf8")); } catch (e) { throw new Error("JSON 解析失败"); }
 }
 function clientIp(req) {
   return (req.headers["x-forwarded-for"] || "").split(",")[0].trim() || req.socket.remoteAddress || "unknown";
 }
 function tokenFrom(req) { return auth.parseCookies(req.headers.cookie)[auth.COOKIE_NAME] || ""; }
+function bearerFrom(req) { const h = req.headers.authorization || ""; return h.startsWith("Bearer ") ? h.slice(7).trim() : ""; }
+function wrap(handler) {
+  return (req, res) => Promise.resolve().then(() => handler(req, res)).catch((e) => sendJson(res, 500, { ok: false, error: e.message || String(e) }));
+}
 
 /* ---------- 模型调用 ---------- */
 async function callModel(agent, messages, opts = {}) {
@@ -108,16 +119,45 @@ function systemPromptFor(phase, agent) {
   return base + "\n" + (map[phase] || map["执行"]);
 }
 
+/* ---------- 附件 -> 任务文本 ---------- */
+function enrichTask(task, files) {
+  if (!files.length) return task;
+  const lines = files.map((f) => {
+    if (f.dataUrl) return `【附件·图片】${f.name}（${Math.round(f.size / 1024)} KB，已随消息发送给支持视觉的模型）`;
+    if (f.text) return `【附件】${f.name}\n"""\n${f.text}\n"""`;
+    return `【附件】${f.name}（${Math.round(f.size / 1024)} KB，二进制内容无法解析为文本，请依据文件名与任务描述处理）`;
+  });
+  return `${task}\n\n--- 用户提供的附件（${files.length} 个）---\n${lines.join("\n\n")}`;
+}
+
 /* ---------- 协同编排 ---------- */
-async function runCollab(payload, emit) {
+async function runCollab(payload, emit, userId) {
   const { mode = "parallel", task = "", agents = [], options = {} } = payload || {};
-  const useMock = !!payload.mock || agents.length === 0 || agents.every((a) => !a.apiKey && !a.noKey);
+  const useMock = !!payload.mock;
   const temperature = options.temperature ?? 0.7;
   const rounds = Math.max(1, Math.min(3, options.rounds || 1));
+  const vision = !!options.vision;
   const steps = [];
   let seq = 0;
 
-  async function step(agent, phase, inputText) {
+  // 密钥只在服务端解析：浏览器不持有、不回传
+  for (const ag of agents) {
+    ag.baseUrl = ag.baseUrl || PROVIDERS[ag.provider]?.baseUrl || "";
+    ag.model = ag.model || PROVIDERS[ag.provider]?.model || "";
+    ag.noKey = !!ag.noKey || !!PROVIDERS[ag.provider]?.noKey;
+    ag.apiKey = ag.noKey ? "" : store.getSecret(userId, ag.provider);
+  }
+  const files = store.filesForPrompt(userId, payload.attachmentIds || []);
+  const fullTask = enrichTask(task, files);
+  emit("attachments", { files: files.map((f) => ({ id: f.id, name: f.name, size: f.size, mime: f.mime, textChars: f.text.length, sentAsImage: !!(f.dataUrl && vision) })) });
+
+  const images = vision ? files.filter((f) => f.dataUrl) : [];
+  function userContent(text, withImages) {
+    if (!withImages || !images.length) return text;
+    return [{ type: "text", text }, ...images.map((f) => ({ type: "image_url", image_url: { url: f.dataUrl } }))];
+  }
+
+  async function step(agent, phase, inputText, withImages = false) {
     const idx = seq++;
     const started = Date.now();
     emit("step_start", { i: idx, agentId: agent?.id, agentName: agent?.name || "AI", phase, input: String(inputText).slice(0, 600), mock: useMock });
@@ -125,11 +165,12 @@ async function runCollab(payload, emit) {
     try {
       if (useMock) {
         await sleep(320 + Math.floor(Math.random() * 380));
-        output = mockOutput(agent, phase, task, inputText && inputText !== task ? inputText : "");
+        output = mockOutput(agent, phase, task, inputText && inputText !== fullTask ? inputText : files.map((f) => f.name).join("、"));
       } else {
+        if (!agent.apiKey && !agent.noKey) throw new Error("未配置密钥：请在该 AI 卡片中把 API Key 保存到服务器，或改用 Ollama 本地模型（无需密钥）");
         output = await callModel(agent, [
           { role: "system", content: systemPromptFor(phase, agent) },
-          { role: "user", content: String(inputText) },
+          { role: "user", content: userContent(String(inputText), withImages) },
         ], { temperature });
       }
     } catch (e) { status = "error"; error = e.message || String(e); }
@@ -143,54 +184,56 @@ async function runCollab(payload, emit) {
   const a = (i) => agents[i % Math.max(1, agents.length)];
 
   if (mode === "parallel") {
-    const recs = await Promise.all(agents.map((ag) => step(ag, "执行", task)));
+    const recs = await Promise.all(agents.map((ag) => step(ag, "执行", fullTask, true)));
     final = recs.filter((r) => r.status === "done").map((r) => `### ${r.agentName}\n\n${r.output}`).join("\n\n---\n\n");
   } else if (mode === "ensemble") {
-    const recs = await Promise.all(agents.map((ag) => step(ag, "执行", task)));
+    const recs = await Promise.all(agents.map((ag) => step(ag, "执行", fullTask, true)));
     const digest = recs.filter((r) => r.status === "done").map((r) => `[${r.agentName}]: ${r.output}`).join("\n\n");
     const judge = agents[agents.length - 1] || a(0);
-    const syn = await step(judge, "综合", `原始任务：${task}\n\n以下是各 AI 的独立答案，请综合成一份最优答案：\n\n${digest}`);
+    const syn = await step(judge, "综合", `原始任务：${fullTask}\n\n以下是各 AI 的独立答案，请综合成一份最优答案：\n\n${digest}`);
     final = syn.output || digest;
   } else if (mode === "pipeline") {
-    let carry = task;
+    let carry = fullTask;
     for (let i = 0; i < agents.length; i++) {
-      const input = i === 0 ? task : `原始任务：${task}\n\n上一位 AI 的产出：\n${carry}\n\n请在上方基础上继续完善，给出你的最终产出。`;
-      const rec = await step(agents[i], i === 0 ? "主笔" : "执行", input);
+      const input = i === 0 ? fullTask : `原始任务：${fullTask}\n\n上一位 AI 的产出：\n${carry}\n\n请在上方基础上继续完善，给出你的最终产出。`;
+      const rec = await step(agents[i], i === 0 ? "主笔" : "执行", input, i === 0);
       carry = rec.output || carry;
     }
     final = carry;
   } else if (mode === "review") {
     const writer = a(0), reviewer = agents.length > 1 ? a(1) : a(0);
-    let draft = (await step(writer, "主笔", task)).output;
+    let draft = (await step(writer, "主笔", fullTask, true)).output;
     for (let r = 0; r < rounds; r++) {
       const crit = (await step(reviewer, "评审", `请评审以下初稿并给出具体改进建议：\n\n${draft}`)).output;
-      draft = (await step(writer, "修订", `任务：${task}\n\n初稿：\n${draft}\n\n评审意见：\n${crit}\n请据此修订，输出完整终稿。`)).output;
+      draft = (await step(writer, "修订", `任务：${fullTask}\n\n初稿：\n${draft}\n\n评审意见：\n${crit}\n请据此修订，输出完整终稿。`)).output;
     }
     final = draft;
   } else if (mode === "router") {
     const router = a(0), pool = agents.slice(1).length ? agents.slice(1) : agents;
     let chosen = pool, decision = "";
     if (useMock) {
-      const rec = await step(router, "调度", `请分析任务并选择最合适的 AI 执行：\n\n${task}`);
+      const rec = await step(router, "调度", `请分析任务并选择最合适的 AI 执行：\n\n${fullTask}`);
       decision = rec.output;
       chosen = pool.length > 1 ? pool.slice(0, Math.max(1, Math.ceil(pool.length / 2))) : pool;
     } else {
       const names = pool.map((x, i) => `${i}:${x.name}`).join(", ");
-      const rec = await step(router, "调度", `任务：${task}\n候选 AI：${names}\n只输出要选用的序号（逗号分隔），并简述理由。`);
+      const rec = await step(router, "调度", `任务：${fullTask}\n候选 AI：${names}\n只输出要选用的序号（逗号分隔），并简述理由。`);
       decision = rec.output;
       const nums = (String(rec.output).match(/\d+/g) || []).map(Number).filter((n) => n >= 0 && n < pool.length);
       if (nums.length) chosen = nums.map((n) => pool[n]);
     }
-    const recs = await Promise.all(chosen.map((ag) => step(ag, "执行", `依据调度决策执行任务：\n${task}\n\n调度说明：${decision}`)));
+    const recs = await Promise.all(chosen.map((ag) => step(ag, "执行", `依据调度决策执行任务：\n${fullTask}\n\n调度说明：${decision}`, true)));
     final = `**调度决策**：${decision}\n\n` + recs.map((r) => `### ${r.agentName}\n${r.output}`).join("\n\n---\n\n");
   } else {
     throw new Error("未知协同模式: " + mode);
   }
-  emit("done", { mode, task, mock: useMock, steps, final, stepCount: steps.length });
+  emit("done", { mode, task, mock: useMock, steps, final, stepCount: steps.length, attachments: files.map((f) => f.name) });
 }
 
-/* ---------- 静态文件（含鉴权） ---------- */
+/* ---------- 静态文件 ---------- */
 function serveStatic(req, res, urlPath) {
+  // 禁止访问运行数据与隐藏文件（密钥、用户库、上传件一律经鉴权 API 读取）
+  if (/^\/data(\/|$)/i.test(urlPath) || /(^|\/)\.[^/]+/.test(urlPath)) { res.writeHead(403).end("Forbidden"); return; }
   let filePath = urlPath === "/" ? "/index.html" : urlPath;
   filePath = path.join(ROOT, path.normalize(filePath).replace(/^(\.\.[/\\])+/, ""));
   if (!filePath.startsWith(ROOT)) { res.writeHead(403).end("Forbidden"); return; }
@@ -205,14 +248,24 @@ function redirectLogin(res) {
   res.writeHead(302, { "Location": "/login.html", "Cache-Control": "no-store" });
   res.end();
 }
+function serveAttachment(res, rec, download) {
+  const inline = rec.mime.startsWith("image/") && !download;
+  const name = encodeURIComponent(rec.name).replace(/['()*]/g, "");
+  res.writeHead(200, {
+    "Content-Type": rec.mime, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=300",
+    "Content-Disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${name}`,
+  });
+  res.end(store.readFileBuffer(rec));
+}
 
 /* ---------- HTTP 主入口 ---------- */
-const server = http.createServer(async (req, res) => {
+const server = http.createServer(wrap(async (req, res) => {
   const urlPath = decodeURIComponent(req.url.split("?")[0]);
+  const qs = req.url.split("?")[1] || "";
   const method = req.method;
 
   if (method === "OPTIONS") {
-    res.writeHead(204, { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET,POST,OPTIONS", "Access-Control-Allow-Headers": "Content-Type" });
+    res.writeHead(204, { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET,POST,PUT,DELETE,OPTIONS", "Access-Control-Allow-Headers": "Content-Type, Authorization" });
     return res.end();
   }
 
@@ -220,16 +273,15 @@ const server = http.createServer(async (req, res) => {
   if (urlPath === "/api/auth/login" && method === "POST") {
     const ip = clientIp(req);
     if (auth.rateLimited(ip)) return sendJson(res, 429, { ok: false, error: "尝试次数过多，请 15 分钟后重试" });
-    let body; try { body = await readBody(req); } catch (e) { return sendJson(res, 400, { ok: false, error: e.message }); }
+    const body = await readBody(req);
     const result = auth.login(body.username, body.password);
     if (!result.ok) { auth.recordFail(ip); return sendJson(res, 200, result); }
     auth.clearFails(ip);
     return sendJson(res, 200, { ok: true, user: result.user }, { "Set-Cookie": auth.sessionCookie(result.token) });
   }
   if (urlPath === "/api/auth/register" && method === "POST") {
-    let body; try { body = await readBody(req); } catch (e) { return sendJson(res, 400, { ok: false, error: e.message }); }
-    const result = auth.register(body.username, body.password, body.displayName);
-    return sendJson(res, 200, result);
+    const body = await readBody(req);
+    return sendJson(res, 200, auth.register(body.username, body.password, body.displayName));
   }
   if (urlPath === "/api/auth/logout" && method === "POST") {
     auth.destroySession(tokenFrom(req));
@@ -242,44 +294,109 @@ const server = http.createServer(async (req, res) => {
   if (urlPath === "/api/auth/password" && method === "POST") {
     const user = auth.currentUser(tokenFrom(req));
     if (!user) return sendJson(res, 401, { ok: false, error: "未登录" });
-    let body; try { body = await readBody(req); } catch (e) { return sendJson(res, 400, { ok: false, error: e.message }); }
+    const body = await readBody(req);
     return sendJson(res, 200, auth.changePassword(user.id, body.oldPassword, body.newPassword));
   }
 
-  /* ===== 登录页公开 ===== */
   if (urlPath === "/login.html" || urlPath === "/login") return serveStatic(req, res, "/login.html");
 
-  /* ===== 以下全部需要登录 ===== */
-  const currentUser = auth.currentUser(tokenFrom(req));
-  if (!currentUser) {
+  /* ===== 身份解析：网页会话 或 外部 Agent 服务令牌 ===== */
+  let user = auth.currentUser(tokenFrom(req));
+  let viaToken = false;
+  if (!user && urlPath.startsWith("/api/agent/")) {
+    const uid = store.userByToken(bearerFrom(req));
+    if (uid) { user = auth.publicUserById(uid); viaToken = true; }
+  }
+  if (!user) {
     if (urlPath.startsWith("/api/")) return sendJson(res, 401, { error: "未登录或会话已过期" });
     return redirectLogin(res);
   }
+  const uid = user.id;
 
-  if (urlPath === "/api/providers" && method === "GET") return sendJson(res, 200, { providers: PROVIDERS });
-  if (urlPath === "/api/chat" && method === "POST") {
-    try {
-      const body = await readBody(req);
-      const out = await callModel(body.agent || body, body.messages || [{ role: "user", content: body.task || "" }], body.options || {});
-      return sendJson(res, 200, { ok: true, output: out });
-    } catch (e) { return sendJson(res, 200, { ok: false, error: e.message || String(e) }); }
+  /* ===== 外部 Agent（如 WorkBuddy）任务队列 ===== */
+  if (urlPath === "/api/agent/pull" && method === "GET") {
+    const task = store.pullTask(uid, viaToken ? "bearer-agent" : "web");
+    return sendJson(res, 200, { ok: true, task });
   }
+  const mResult = /^\/api\/agent\/tasks\/([A-Za-z0-9_]+)\/result$/.exec(urlPath);
+  if (mResult && method === "POST") {
+    const body = await readBody(req);
+    return sendJson(res, 200, store.finishTask(uid, mResult[1], { ok: body.ok !== false, result: body.result, error: body.error }));
+  }
+
+  /* ===== 供应商 / 密钥托管 ===== */
+  if (urlPath === "/api/providers" && method === "GET") return sendJson(res, 200, { providers: PROVIDERS });
+  if (urlPath === "/api/secrets" && method === "GET") return sendJson(res, 200, { status: store.secretStatus(uid, Object.keys(PROVIDERS)) });
+  if (urlPath === "/api/secrets" && method === "PUT") {
+    const body = await readBody(req);
+    return sendJson(res, 200, store.setSecret(uid, body.provider, body.apiKey));
+  }
+  const mSecret = /^\/api\/secrets\/([A-Za-z0-9_-]{1,32})$/.exec(urlPath);
+  if (mSecret && method === "DELETE") return sendJson(res, 200, store.deleteSecret(uid, mSecret[1]));
+  if (urlPath === "/api/ollama" && method === "GET") {
+    try {
+      const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 2500);
+      const r = await fetch("http://localhost:11434/api/tags", { signal: ctl.signal }); clearTimeout(t);
+      const d = await r.json();
+      return sendJson(res, 200, { ok: true, available: true, models: (d.models || []).map((m) => m.name) });
+    } catch (e) { return sendJson(res, 200, { ok: true, available: false, models: [] }); }
+  }
+
+  /* ===== 附件 ===== */
+  if (urlPath === "/api/upload" && method === "POST") {
+    const raw = await readRawBody(req, MAX_UPLOAD_BYTES);
+    const parts = store.parseMultipart(raw, req.headers["content-type"]).filter((p) => p.name === "files");
+    const files = [], errors = [];
+    for (const p of parts.slice(0, 16)) {
+      try { files.push(store.saveUpload(uid, p)); } catch (e) { errors.push(`${p.filename || "文件"}：${e.message}`); }
+    }
+    return sendJson(res, 200, { ok: files.length > 0, files, errors });
+  }
+  if (urlPath === "/api/files" && method === "GET") return sendJson(res, 200, { files: store.listFiles(uid) });
+  const mFile = /^\/api\/files\/([A-Za-z0-9_]+)$/.exec(urlPath);
+  if (mFile) {
+    const rec = store.findFile(uid, mFile[1]);
+    if (!rec) return sendJson(res, 404, { ok: false, error: "文件不存在" });
+    if (method === "GET") return serveAttachment(res, rec, /[?&]download=1/.test(qs));
+    if (method === "DELETE") return sendJson(res, 200, { ok: store.deleteFile(uid, mFile[1]) });
+  }
+
+  /* ===== 任务队列（网页侧） ===== */
+  if (urlPath === "/api/tasks" && method === "POST") {
+    const body = await readBody(req);
+    return sendJson(res, 200, { ok: true, task: store.createTask(uid, { title: body.title, task: body.task, attachments: body.attachments || [] }) });
+  }
+  if (urlPath === "/api/tasks" && method === "GET") return sendJson(res, 200, { tasks: store.listTasks(uid) });
+
+  /* ===== 服务令牌 ===== */
+  if (urlPath === "/api/tokens" && method === "POST") { const body = await readBody(req); return sendJson(res, 200, { ok: true, token: store.createToken(uid, body.name) }); }
+  if (urlPath === "/api/tokens" && method === "GET") return sendJson(res, 200, { tokens: store.listTokens(uid) });
+  const mTok = /^\/api\/tokens\/([a-f0-9]{12})$/.exec(urlPath);
+  if (mTok && method === "DELETE") return sendJson(res, 200, store.revokeToken(uid, mTok[1]));
+
+  /* ===== 单模型直调 ===== */
+  if (urlPath === "/api/chat" && method === "POST") {
+    const body = await readBody(req);
+    const ag = body.agent || body;
+    ag.apiKey = store.getSecret(uid, ag.provider);
+    return sendJson(res, 200, { ok: true, output: await callModel(ag, body.messages || [{ role: "user", content: body.task || "" }], body.options || {}) });
+  }
+
+  /* ===== 协同 ===== */
   if (urlPath === "/api/collab" && method === "POST") {
-    let body;
-    try { body = await readBody(req); } catch (e) { return sendJson(res, 400, { error: e.message }); }
+    const body = await readBody(req);
     res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", "Connection": "keep-alive", "X-Accel-Buffering": "no" });
     const emit = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     emit("start", { mode: body.mode, agents: (body.agents || []).map((x) => x.name), mock: !!body.mock });
-    try { await runCollab(body, emit); emit("finished", { ok: true }); }
+    try { await runCollab(body, emit, uid); emit("finished", { ok: true }); }
     catch (e) { emit("error", { message: e.message || String(e) }); }
     return res.end();
   }
 
-  // 静态资源（登录后）
   serveStatic(req, res, urlPath);
-});
+}));
 
 server.listen(PORT, HOST, () => {
   console.log(`AI 协同工作台已启动: http://localhost:${PORT}`);
-  console.log(`远程访问: http://<本机IP>:${PORT}  （本机内网: 192.168.123.200 / 公网出口: 223.99.19.23）`);
+  console.log(`远程访问: http://<本机IP>:${PORT}`);
 });

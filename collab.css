@@ -111,6 +111,9 @@ html[data-theme="light"] .icon-moon { display: none; }
 .cb-switch-label { font-size: 12px; font-weight: 600; display: flex; flex-direction: column; }
 .cb-switch-label small { font-size: 10.5px; color: var(--text-3); font-weight: 400; margin-top: 2px; }
 .cb-key-notice { display: flex; gap: 8px; align-items: flex-start; margin-top: 14px; padding: 10px; border-radius: 9px; background: var(--bg-elev-2); border: 1px solid var(--border-soft); font-size: 10.5px; color: var(--text-3); line-height: 1.5; }
+.cb-key-notice[hidden] { display: none; }
+.cb-brand, .cb-brand:hover { color: var(--text); text-decoration: none; }
+.cb-brand-text strong { color: var(--text); }
 .cb-key-notice svg { width: 15px; height: 15px; color: var(--green); margin-top: 1px; }
 
 .cb-run { width: 100%; height: 44px; margin-top: 22px; display: flex; align-items: center; justify-content: center; gap: 9px; border-radius: 11px; color: #fff; font-size: 14px; font-weight: 700; background: linear-gradient(135deg, var(--accent), var(--accent-2)); box-shadow: 0 5px 18px rgba(91,140,255,.3); }
@@ -174,3 +177,44 @@ html[data-theme="light"] .icon-moon { display: none; }
   .cb-result { min-height: 500px; }
   .cb-brand-text small, .cb-engine-badge { display: none; }
 }
+
+/* ---- 附件 ---- */
+.cb-att-drop { margin-top: 12px; display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px dashed var(--border); border-radius: 11px; background: var(--bg-elev-2); outline: none; }
+.cb-att-drop:focus, .cb-att-drop.over { border-color: var(--accent); background: var(--accent-soft); }
+.cb-att-drop-main { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.cb-att-drop-main strong { font-size: 12.5px; }
+.cb-att-drop-main span { font-size: 10.5px; color: var(--text-3); margin-top: 3px; }
+.cb-att-status { font-size: 11px; color: var(--accent); white-space: nowrap; }
+.cb-atts { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.cb-att-count { font-size: 11px; color: var(--text-2); font-weight: 600; }
+.cb-att { display: flex; align-items: center; gap: 9px; padding: 7px 10px; border-radius: 8px; background: var(--bg-elev-2); border: 1px solid var(--border); font-size: 11.5px; }
+.cb-att-ico { width: 22px; height: 22px; flex: none; border-radius: 6px; display: grid; place-items: center; font-size: 10px; font-weight: 700; background: var(--accent-soft); color: var(--accent); }
+.cb-att-name { min-width: 0; max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.cb-att-meta { flex: 1; color: var(--text-3); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cb-att-link { color: var(--accent); font-size: 11px; }
+.cb-att-del { width: 20px; height: 20px; border-radius: 5px; display: grid; place-items: center; color: var(--text-3); font-size: 15px; line-height: 1; }
+.cb-att-del:hover { color: var(--red); background: rgba(255,107,107,.12); }
+.cb-att-empty { font-size: 11px; color: var(--text-3); }
+.cb-att-note { margin-bottom: 16px; padding: 11px 13px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-elev); font-size: 11.5px; display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+.cb-att-note strong { color: var(--accent); }
+.cb-att-note span { color: var(--text-3); }
+
+/* ---- 密钥托管 ---- */
+.key-row { display: flex; gap: 6px; }
+.key-row input { flex: 1; min-width: 0; }
+.key-row button { height: 33px; padding: 0 11px; border-radius: 7px; font-size: 11px; font-weight: 600; background: var(--accent); color: #fff; }
+.key-row button.danger { background: rgba(255,107,107,.12); color: var(--red); }
+.cb-field label.ok { color: var(--green); }
+.cb-key-notice.ollama { border-color: rgba(34,197,94,.35); }
+.cb-key-notice.ollama svg { color: var(--green); }
+.cb-sys-note { text-align: center; font-size: 11.5px; color: var(--text-3); padding: 8px; margin-bottom: 10px; }
+.cb-sys-note.err { color: var(--red); }
+
+/* ---- 运行与集成 ---- */
+.cb-run-row { margin-top: 22px; }
+.cb-run-row .cb-run { margin-top: 0; }
+.cb-integrate-link { display: flex; align-items: center; gap: 11px; margin-top: 10px; padding: 11px 14px; border-radius: 11px; border: 1px solid var(--border); background: var(--bg-elev-2); color: var(--text-2); }
+.cb-integrate-link:hover { border-color: var(--accent); color: var(--text); }
+.cb-integrate-link span { display: flex; flex-direction: column; }
+.cb-integrate-link strong { font-size: 12.5px; color: var(--text); }
+.cb-integrate-link small { font-size: 10.5px; color: var(--text-3); }
