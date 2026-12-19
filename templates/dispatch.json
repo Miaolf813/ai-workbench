@@ -1,0 +1,11 @@
+{
+  "id": "dispatch", "name": "派发·执行·验收", "version": 2,
+  "desc": "第1个AI派发并验收，其余执行；验收PASS才落地（平移旧 dispatch 模式）",
+  "bind": { "chief": { "pick": "first" }, "workers": { "pick": "rest" }, "reviewer": { "pick": "first" } },
+  "nodes": [
+    { "id": "plan", "role": "dispatcher", "input": ["ctx"], "onFail": "abort" },
+    { "id": "work", "role": "worker", "mode": "fanout", "input": ["ctx", "plan"] },
+    { "id": "judge", "role": "reviewer", "require": "VERDICT", "input": ["ctx", "plan", "work"] }
+  ],
+  "finalFrom": "work", "verdictNode": "judge"
+}

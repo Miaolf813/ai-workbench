@@ -1,0 +1,7 @@
+{
+  "id": "plan-first", "name": "先方案后执行", "version": 1,
+  "desc": "只产出可评审的方案稿，人确认后再发起执行运行（对标计划模式）",
+  "bind": { "chief": { "pick": "first" } },
+  "nodes": [ { "id": "plan", "role": "planner", "input": ["ctx"] } ],
+  "finalFrom": "plan"
+}

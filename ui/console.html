@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 工作平台 · 控制台 v2</title>
+<style>
+  :root{--bg:#0d1117;--panel:#161b22;--panel2:#1c2330;--bd:#30363d;--tx:#e6edf3;--dim:#8b949e;--red:#f85149;--grn:#3fb950;--yel:#d29922;--blu:#58a6ff;--pur:#bc8cff;}
+  *{margin:0;padding:0;box-sizing:border-box;}
+  body{background:var(--bg);color:var(--tx);font-family:"Microsoft YaHei","PingFang SC",sans-serif;font-size:14px;line-height:1.65;}
+  a{color:var(--blu);text-decoration:none;}
+  .top{display:flex;align-items:center;gap:16px;padding:12px 20px;border-bottom:1px solid var(--bd);background:var(--panel);position:sticky;top:0;z-index:9;flex-wrap:wrap;}
+  .top h1{font-size:17px;font-weight:700;}
+  .top .badge{font-size:12px;color:var(--grn);border:1px solid var(--grn);border-radius:10px;padding:1px 8px;}
+  .tabs{display:flex;gap:6px;margin-left:auto;flex-wrap:wrap;}
+  .tab{padding:6px 14px;border:1px solid var(--bd);border-radius:8px;cursor:pointer;color:var(--dim);background:var(--panel2);font-size:13px;}
+  .tab.on{color:var(--tx);border-color:var(--blu);background:rgba(88,166,255,.12);}
+  .wrap{display:none;padding:18px 20px;max-width:1500px;margin:0 auto;}
+  .wrap.on{display:block;}
+  .row{display:grid;grid-template-columns:360px 1fr;gap:16px;}
+  @media(max-width:1000px){.row{grid-template-columns:1fr;}}
+  .card{background:var(--panel);border:1px solid var(--bd);border-radius:10px;padding:14px 16px;margin-bottom:14px;}
+  .card h3{font-size:14px;color:var(--blu);margin-bottom:10px;font-weight:600;}
+  label{display:block;font-size:12.5px;color:var(--dim);margin:8px 0 4px;}
+  input[type=text],textarea,select{width:100%;background:var(--panel2);border:1px solid var(--bd);border-radius:7px;color:var(--tx);padding:8px 10px;font-size:13px;font-family:inherit;}
+  textarea{min-height:90px;resize:vertical;}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;max-height:120px;overflow:auto;}
+  .chip{font-size:12px;border:1px solid var(--bd);border-radius:12px;padding:3px 10px;cursor:pointer;color:var(--dim);background:var(--panel2);}
+  .chip.on{border-color:var(--blu);color:var(--tx);background:rgba(88,166,255,.15);}
+  button{background:var(--blu);color:#08131f;border:0;border-radius:8px;padding:9px 16px;font-weight:700;font-size:13px;cursor:pointer;}
+  button.ghost{background:transparent;border:1px solid var(--bd);color:var(--tx);font-weight:400;}
+  button:disabled{opacity:.5;cursor:not-allowed;}
+  .list{max-height:560px;overflow:auto;}
+  .item{border:1px solid var(--bd);border-radius:8px;padding:9px 11px;margin-bottom:8px;cursor:pointer;background:var(--panel2);}
+  .item:hover{border-color:var(--blu);}
+  .item .t{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .item .m{font-size:11.5px;color:var(--dim);display:flex;gap:8px;margin-top:3px;flex-wrap:wrap;}
+  .st{font-size:11px;padding:0 7px;border-radius:9px;border:1px solid;}
+  .s-done{color:var(--grn);border-color:var(--grn);}
+  .s-running,.s-preparing{color:var(--blu);border-color:var(--blu);}
+  .s-failed{color:var(--red);border-color:var(--red);}
+  .s-cancelled,.s-queued{color:var(--dim);border-color:var(--bd);}
+  .timeline{border-left:2px solid var(--bd);margin-left:8px;padding-left:14px;}
+  .node{position:relative;margin-bottom:12px;}
+  .node:before{content:"";position:absolute;left:-21px;top:6px;width:9px;height:9px;border-radius:50%;background:var(--grn);}
+  .node.fail:before{background:var(--red);}
+  .node.run:before{background:var(--blu);}
+  .nhead{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px;}
+  .nhead b{font-weight:600;}
+  .meta{font-size:11.5px;color:var(--dim);}
+  pre.out{background:#0b0f14;border:1px solid var(--bd);border-radius:7px;padding:9px 11px;margin-top:6px;max-height:220px;overflow:auto;white-space:pre-wrap;font-size:12px;color:#c9d1d9;font-family:Consolas,monospace;}
+  table{width:100%;border-collapse:collapse;font-size:13px;}
+  th,td{border:1px solid var(--bd);padding:6px 9px;text-align:left;}
+  th{background:var(--panel2);color:var(--dim);font-weight:600;font-size:12.5px;}
+  .k{color:var(--yel);font-family:Consolas,monospace;}
+  .hint{font-size:12px;color:var(--dim);margin-top:6px;}
+  .err{color:var(--red);font-size:12.5px;margin-top:6px;}
+  .ok{color:var(--grn);}
+  .flex{display:flex;gap:10px;align-items:center;flex-wrap:wrap;}
+  .tag{font-size:11px;border:1px solid var(--bd);border-radius:9px;padding:1px 7px;color:var(--dim);}
+</style>
+</head>
+<body>
+<div class="top">
+  <h1>AI 工作平台 · 控制台 v2</h1>
+  <span class="badge" id="health">连接中…</span>
+  <span class="badge" id="nodeStat">执行节点检测中…</span>
+  <div class="tabs">
+    <div class="tab on" data-tab="run">运行</div>
+    <div class="tab" data-tab="mem">记忆</div>
+    <div class="tab" data-tab="skill">技能</div>
+    <div class="tab" data-tab="agent">Agent / 成本</div>
+  </div>
+</div>
+
+<!-- 运行 -->
+<div class="wrap on" id="w-run">
+  <div class="row">
+    <div>
+      <div class="card">
+        <h3>新建运行</h3>
+        <label>编排模板</label>
+        <select id="tpl"></select>
+        <label>参与 AI（按选择顺序绑定角色：第1个=总控）</label>
+        <div class="chips" id="agentChips"></div>
+        <label>任务描述</label>
+        <textarea id="task" placeholder="例：为一家新能源运维公司写一份面向客户的 AI 运维方案，要求专业、可落地，并给出实施步骤。"></textarea>
+        <div class="flex" style="margin-top:10px">
+          <button id="start">开始运行</button>
+          <label class="flex" style="margin:0;font-size:12.5px"><input type="checkbox" id="mock" style="width:auto;margin-right:5px">模拟模式</label>
+          <label class="flex" style="margin:0;font-size:12.5px"><input type="checkbox" id="landing" style="width:auto;margin-right:5px">验收PASS 后落地</label>
+        </div>
+        <div class="hint" id="startHint">默认真实调用（按注册表与已配置密钥）；勾选「模拟模式」才不调模型、仅验证编排链路。</div>
+        <div class="err" id="startErr"></div>
+      </div>
+      <div class="card">
+        <h3>最近运行 <span class="tag" id="runCount">0</span></h3>
+        <div class="list" id="runs"></div>
+      </div>
+    </div>
+    <div>
+      <div class="card" id="detailCard">
+        <h3>运行详情</h3>
+        <div class="meta" id="detailEmpty">左侧选择一次运行；新建后自动打开。</div>
+        <div id="detail" style="display:none">
+          <div class="flex" style="justify-content:space-between">
+            <div class="nhead"><b id="dTitle"></b><span class="st" id="dStatus"></span><span id="dVerdict"></span></div>
+            <div class="flex"><button class="ghost" id="btnCancel">取消</button><button class="ghost" id="btnRetry">重跑</button></div>
+          </div>
+          <div class="meta" id="dMeta" style="margin-top:6px"></div>
+          <div id="dBudget" class="hint"></div>
+          <div id="dLanding"></div>
+          <div class="card" style="margin-top:12px;background:var(--panel2)">
+            <h3 style="margin-bottom:8px">上下文 / 记忆命中</h3>
+            <div id="dCtx" class="meta">—</div>
+          </div>
+          <div class="card" style="background:var(--panel2)">
+            <h3 style="margin-bottom:8px">步骤时间轴</h3>
+            <div class="timeline" id="dSteps"><span class="meta">等待中…</span></div>
+          </div>
+          <div class="card" style="background:var(--panel2)">
+            <h3 style="margin-bottom:8px">终稿</h3>
+            <pre class="out" id="dFinal">—</pre>
+          </div>
+          <div class="card" style="background:var(--panel2)" id="dCandBox" hidden>
+            <h3 style="margin-bottom:8px">记忆回写候选（逐条确认）</h3>
+            <div id="dCand"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 记忆 -->
+<div class="wrap" id="w-mem">
+  <div class="row">
+    <div>
+      <div class="card">
+        <h3>检索 / 新增</h3>
+        <input type="text" id="memQ" placeholder="输入关键词检索记忆，回车">
+        <div class="flex" style="margin-top:10px">
+          <select id="memScope" style="width:120px"><option value="project">项目级</option><option value="user">用户级</option><option value="org">组织级</option></select>
+          <select id="memKind" style="width:120px"><option value="fact">事实</option><option value="pref">偏好</option><option value="rule">口径/禁忌</option></select>
+        </div>
+        <textarea id="memText" placeholder="要长期记住的内容（6 字以上）" style="margin-top:8px;min-height:64px"></textarea>
+        <div class="flex" style="margin-top:8px"><button id="memAdd">写入记忆</button><span class="hint" id="memTotal"></span></div>
+      </div>
+    </div>
+    <div>
+      <div class="card">
+        <h3>待确认候选 <span class="tag" id="pendCount">0</span></h3>
+        <div id="pendList" class="meta">暂无</div>
+      </div>
+      <div class="card">
+        <h3>检索结果 / 记忆条目</h3>
+        <div id="memList" class="meta">输入关键词后显示</div>
+      </div>
+      <div class="card">
+        <h3>会话记忆</h3>
+        <div id="sessList" class="meta">—</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 技能 -->
+<div class="wrap" id="w-skill">
+  <div class="card">
+    <h3>技能库 <span class="tag" id="skillCount">0</span></h3>
+    <table><thead><tr><th>技能</th><th>版本</th><th>触发词</th><th>标签</th><th>使用/成功率</th><th>操作</th></tr></thead><tbody id="skillBody"></tbody></table>
+  </div>
+  <div class="card">
+    <h3>从运行固化技能</h3>
+    <div class="flex"><input type="text" id="solidRun" placeholder="运行号 run_xxx" style="width:280px"><input type="text" id="solidName" placeholder="技能名称（可空）" style="width:240px"><button id="solidBtn">生成技能草案</button></div>
+    <div class="hint" id="solidMsg"></div>
+    <pre class="out" id="skillBodyView" style="margin-top:10px">选择技能后显示 SKILL.md 正文</pre>
+  </div>
+</div>
+
+<!-- Agent -->
+<div class="wrap" id="w-agent">
+  <div class="card">
+    <h3>Agent 注册表</h3>
+    <table><thead><tr><th>ID</th><th>名称</th><th>接入类型</th><th>能力</th><th>健康</th><th>近况</th><th>操作</th></tr></thead><tbody id="agentBody"></tbody></table>
+  </div>
+  <div class="card"><h3>成本 / 用量</h3><div id="dash" class="meta">—</div></div>
+  <div class="card"><h3>落地审计（近 20 条）</h3><div id="audit" class="meta">—</div></div>
+</div>
+
+<script src="console.js"></script>
+</body>
+</html>

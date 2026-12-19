@@ -1,0 +1,9 @@
+{
+  "id": "router", "name": "智能调度", "version": 2,
+  "desc": "调度AI分析任务后挑选合适的执行者",
+  "bind": { "chief": { "pick": "first" }, "workers": { "pick": "all" }, "router": { "pick": "first" } },
+  "nodes": [
+    { "id": "route", "role": "router", "mode": "route", "input": ["ctx"] }
+  ],
+  "finalFrom": "route_out"
+}

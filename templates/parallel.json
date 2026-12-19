@@ -1,0 +1,7 @@
+{
+  "id": "parallel", "name": "并行独立", "version": 2,
+  "desc": "所有AI同时独立作答，横向对比",
+  "bind": { "chief": { "pick": "first" }, "workers": { "pick": "all" } },
+  "nodes": [ { "id": "work", "role": "worker", "mode": "fanout", "input": ["ctx"] } ],
+  "finalFrom": "work"
+}

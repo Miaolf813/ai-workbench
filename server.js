@@ -476,6 +476,9 @@ function applyLanding({ steps, final, mode, userId, taskDesc, role }) {
   }
 }
 
+/* ---------- v2 内核（编排/记忆/技能/Agent 注册表） ---------- */
+const v2api = require("./core/api");
+
 /* ---------- 静态文件 ---------- */
 function serveStatic(req, res, urlPath) {
   // 禁止访问运行数据与隐藏文件（密钥、用户库、上传件一律经鉴权 API 读取）
@@ -755,6 +758,15 @@ const server = http.createServer(wrap(async (req, res) => {
     try { await runCollab(body, emit, user); emit("finished", { ok: true }); }
     catch (e) { emit("error", { message: e.message || String(e) }); }
     return res.end();
+  }
+
+  /* ===== v2 命名空间：运行/记忆/技能/Agent/追踪/审计 ===== */
+  if (urlPath.startsWith("/api/v2/")) {
+    const handled = await v2api.handle({
+      urlPath, qs, method, req, res, sendJson, readBody, user,
+      callModel, store, PROVIDERS, agentBroadcast, agentOnlineCount, executor
+    });
+    if (handled) return;
   }
 
   serveStatic(req, res, urlPath);

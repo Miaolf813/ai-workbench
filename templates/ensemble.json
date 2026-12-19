@@ -1,0 +1,10 @@
+{
+  "id": "ensemble", "name": "众包综合", "version": 2,
+  "desc": "各自作答后由综合AI融合成最优答案",
+  "bind": { "chief": { "pick": "first" }, "workers": { "pick": "all" }, "synthesizer": { "pick": "first" } },
+  "nodes": [
+    { "id": "work", "role": "worker", "mode": "fanout", "input": ["ctx"] },
+    { "id": "synth", "role": "synthesizer", "input": ["ctx", "work"] }
+  ],
+  "finalFrom": "synth"
+}

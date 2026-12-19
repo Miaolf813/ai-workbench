@@ -1,0 +1,7 @@
+{
+  "id": "pipeline", "name": "流水接力", "version": 2,
+  "desc": "A的产出交给B继续完善，逐级接力到最后一人",
+  "bind": { "chief": { "pick": "first" }, "workers": { "pick": "all" } },
+  "nodes": [ { "id": "chain", "role": "worker", "mode": "chain", "input": ["ctx"] } ],
+  "finalFrom": "chain"
+}

@@ -8,3 +8,8 @@ data/
 
 # 自包含 Node 运行时（本地常驻服务依赖，不入库）
 runtime/
+
+# 控制台 v2 运行期数据（记忆、技能、追踪，不入库）
+memory/
+skills/
+data/trace/

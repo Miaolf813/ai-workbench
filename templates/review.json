@@ -1,0 +1,10 @@
+{
+  "id": "review", "name": "主笔评审", "version": 2,
+  "desc": "主笔出稿→评审提意见→修订，最多3轮",
+  "bind": { "chief": { "pick": "first" }, "reviewer": { "pick": "second-or-first" } },
+  "nodes": [
+    { "id": "draft", "role": "planner", "input": ["ctx"] },
+    { "id": "revise", "role": "critic", "mode": "loop", "source": "draft", "loop": { "max": 2 }, "input": ["ctx"] }
+  ],
+  "finalFrom": "revise"
+}
