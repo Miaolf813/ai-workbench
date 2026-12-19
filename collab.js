@@ -41,6 +41,49 @@ let running = false;
 let abortController = null;
 let finalText = "";
 
+/* ---------- 配置持久化：配置存浏览器本地，下次打开/刷新不重置 ---------- */
+const CFG_KEY = "cb-config-v1";
+const MODE_HINT = {
+  dispatch: "派发·执行·验收：第 1 个 AI 负责派发与验收，其余 AI 执行；验收通过才落地到运维平台。",
+  parallel: "并行/众包模式建议 2-4 个；各自独立作答。",
+  ensemble: "众包模式：所有 AI 先作答，最后一个作为「综合」角色汇总。",
+  pipeline: "流水接力：按上方顺序依次执行，A 的产出交给 B 继续完善。",
+  review: "主笔评审：第 1 个为主笔，第 2 个为评审，主笔按意见修订。",
+  router: "智能调度：第 1 个为调度 AI，分析任务后分派给其余 AI。",
+};
+function setMode(m) {
+  mode = MODE_HINT[m] ? m : "dispatch";
+  $$(".cb-mode").forEach((x) => x.classList.toggle("active", x.dataset.mode === mode));
+  const h = $("#agentHint");
+  if (h) h.textContent = MODE_HINT[mode];
+  saveConfig();
+}
+function loadConfig() {
+  try { const j = JSON.parse(localStorage.getItem(CFG_KEY) || "null"); return j && typeof j === "object" ? j : null; } catch (e) { return null; }
+}
+function saveConfig() {
+  try {
+    localStorage.setItem(CFG_KEY, JSON.stringify({
+      mode,
+      agents: agents.map((a) => ({ id: a.id, name: a.name, provider: a.provider, role: a.role, baseUrl: a.baseUrl, model: a.model, tier: a.tier, customModel: a.customModel, color: a.color })),
+      task: ($("#taskInput") && $("#taskInput").value) || "",
+      mock: !!($("#mockToggle") && $("#mockToggle").checked),
+      landing: !!($("#landingToggle") && $("#landingToggle").checked),
+      vision: !!($("#visionToggle") && $("#visionToggle").checked),
+      temp: $("#tempRange") ? $("#tempRange").value : undefined,
+      rounds: $("#roundsRange") ? $("#roundsRange").value : undefined,
+    }));
+  } catch (e) {}
+}
+function restoreUi(s) {
+  if (typeof s.task === "string" && s.task) $("#taskInput").value = s.task;
+  if ($("#mockToggle") && typeof s.mock === "boolean") $("#mockToggle").checked = s.mock;
+  if ($("#landingToggle") && typeof s.landing === "boolean") $("#landingToggle").checked = s.landing;
+  if ($("#visionToggle") && typeof s.vision === "boolean") $("#visionToggle").checked = s.vision;
+  if ($("#tempRange") && s.temp != null) { $("#tempRange").value = s.temp; $("#tempVal").textContent = s.temp; }
+  if ($("#roundsRange") && s.rounds != null) { $("#roundsRange").value = s.rounds; $("#roundsVal").textContent = s.rounds; }
+}
+
 /* ---------- 初始化 ---------- */
 async function init() {
   let online = true;
@@ -73,14 +116,24 @@ async function init() {
     setInterval(refreshNodeStatus, 10000); // 仅刷新执行节点在线徽标（任务收发走实时推送，不轮询）
   }
 
-  // 默认配置 = 平台主控的标准分工：DeepSeek 派发与验收，WorkBuddy 执行节点执行
-  agents = [
-    mkAgent("DeepSeek", "deepseek", "派发·验收", 1),
-    mkAgent("WorkBuddy", "workbuddy", "执行节点", 2),
-  ];
-  if (agents[1]) agents[1].tier = "均衡";
-  renderAgents();
+  // 默认配置 = 平台主控的标准分工：DeepSeek 派发与验收，WorkBuddy 执行节点执行；有上次保存的配置则优先恢复
+  const saved = loadConfig();
+  if (saved && Array.isArray(saved.agents) && saved.agents.length) {
+    agents = saved.agents.slice(0, 6).map((a, i) => {
+      const base = mkAgent(a.name || "AI", PROVIDERS[a.provider] ? a.provider : "custom", a.role || "成员", i);
+      return Object.assign(base, { id: a.id || base.id, baseUrl: a.baseUrl != null ? a.baseUrl : base.baseUrl, model: a.model != null ? a.model : base.model, tier: a.tier || base.tier, customModel: a.customModel || "" });
+    });
+  } else {
+    agents = [
+      mkAgent("DeepSeek", "deepseek", "派发·验收", 1),
+      mkAgent("WorkBuddy", "workbuddy", "执行节点", 2),
+    ];
+    if (agents[1]) agents[1].tier = "均衡";
+  }
   bindEvents();
+  if (saved) restoreUi(saved);
+  setMode(saved && saved.mode ? saved.mode : "dispatch");
+  renderAgents();
 }
 
 /* 执行节点在线状态（在线数 = 实时长连接数） */
@@ -172,6 +225,7 @@ function renderAgents(focusId) {
       </div>`;
   }).join("");
   if (focusId) wrap.querySelector(`.cb-agent[data-id="${focusId}"] input[data-f="newKey"]`)?.focus();
+  saveConfig(); // 新增/删除/排序/改档位/换服务商均经此渲染，统一落一次本地保存
 }
 
 /* ---------- 附件 ---------- */
@@ -214,18 +268,7 @@ async function uploadFiles(fileList) {
 function bindEvents() {
   $$(".cb-quick").forEach((b) => b.addEventListener("click", () => { $("#taskInput").value = b.dataset.task; }));
 
-  $$(".cb-mode").forEach((b) => b.addEventListener("click", () => {
-    mode = b.dataset.mode;
-    $$(".cb-mode").forEach((x) => x.classList.toggle("active", x === b));
-    $("#agentHint").textContent = {
-      dispatch: "派发·执行·验收：第 1 个 AI 负责派发与验收，其余 AI 执行；验收通过才落地到运维平台。",
-      parallel: "并行/众包模式建议 2-4 个；各自独立作答。",
-      ensemble: "众包模式：所有 AI 先作答，最后一个作为「综合」角色汇总。",
-      pipeline: "流水接力：按上方顺序依次执行，A 的产出交给 B 继续完善。",
-      review: "主笔评审：第 1 个为主笔，第 2 个为评审，主笔按意见修订。",
-      router: "智能调度：第 1 个为调度 AI，分析任务后分派给其余 AI。",
-    }[mode];
-  }));
+  $$(".cb-mode").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
 
   // 附件：输入框内直接粘贴 / 拖放
   $("#attInput").addEventListener("change", (e) => { uploadFiles(e.target.files); e.target.value = ""; });
@@ -290,8 +333,11 @@ function bindEvents() {
     $("#agentList").scrollTop = $("#agentList").scrollHeight;
   });
 
-  $("#tempRange").addEventListener("input", (e) => { $("#tempVal").textContent = e.target.value; });
-  $("#roundsRange").addEventListener("input", (e) => { $("#roundsVal").textContent = e.target.value; });
+  $("#tempRange").addEventListener("input", (e) => { $("#tempVal").textContent = e.target.value; saveConfig(); });
+  $("#roundsRange").addEventListener("input", (e) => { $("#roundsVal").textContent = e.target.value; saveConfig(); });
+  // 任务文字、开关变化即保存，刷新/重开页面后原样恢复
+  $("#taskInput").addEventListener("input", saveConfig);
+  ["#mockToggle", "#landingToggle", "#visionToggle"].forEach((sel) => { const el = $(sel); if (el) el.addEventListener("change", saveConfig); });
 
   $("#themeToggle").addEventListener("click", () => {
     const t = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
@@ -332,7 +378,7 @@ function onAgentField(e) {
     ag.model = p.queue ? "Hy4 flash" : (p.model || "");
     if (p.queue) ag.tier = ag.tier || "均衡";
     renderAgents();
-  }
+  } else saveConfig();
 }
 
 function esc(s = "") {
