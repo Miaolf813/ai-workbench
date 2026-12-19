@@ -447,7 +447,7 @@ function appendSystemNote(text, isError = false) {
   div.className = "cb-sys-note" + (isError ? " err" : "");
   div.textContent = text;
   $("#stream").appendChild(div);
-  $("#stream").scrollTop = $("#stream").scrollHeight;
+  scrollResultBottom();
 }
 function appendStep(d) {
   const wrap = document.createElement("div");
@@ -464,7 +464,7 @@ function appendStep(d) {
       <div class="cb-step-output empty">正在生成…</div>
     </div>`;
   $("#stream").appendChild(wrap);
-  $("#stream").scrollTop = $("#stream").scrollHeight;
+  scrollResultBottom();
   return wrap;
 }
 function updateStep(el, d) {
@@ -480,7 +480,7 @@ function updateStep(el, d) {
     out.innerHTML = renderMd(d.output || "（无输出）");
     attachCollapse(out, d.output || ""); // 长产出默认折叠，过程区只留每步要点，全文点开再看
   }
-  $("#stream").scrollTop = $("#stream").scrollHeight;
+  scrollResultBottom();
 }
 /* 长产出默认折叠为约 8 行，提供「展开全文 / 收起」 */
 function attachCollapse(out, text) {
@@ -538,6 +538,8 @@ function renderMd(text) {
   }
   return out.join("\n").replace(/\u0000(\d+)\u0000/g, (m, i) => blocks[i]);
 }
+/* 结果区 .cb-result 是统一滚动容器：过程记录与最终结果在同一列接续，滚动到底 */
+function scrollResultBottom() { const box = document.querySelector(".cb-result"); if (box) box.scrollTop = box.scrollHeight; }
 function showBanner(kind, html) {
   $("#resultBanner")?.remove();
   const div = document.createElement("div");
@@ -565,6 +567,7 @@ function showFinal(d) {
   $("#finalCard").hidden = false;
   $("#finalBody").innerHTML = renderMd(finalText);
   $("#finalMeta").textContent = `${d.stepCount} 个协同步骤 · ${d.mock ? "演示数据" : "真实调用"}`;
+  scrollResultBottom();
   $("#resultActions").hidden = false;
   $("#finalCard").scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
